@@ -50,6 +50,10 @@ User Guide:
 Changelog:
 ++++++++++
 
+**4.1.0 (TBD)**
+
+- new optional ``orbitize.precession`` module to reduce position angles measured in the equinox of date to J2000 (@michellehill63)
+
 **4.0.0 (2026-11-19)**
 
 - fixed a bug with the output units of RV fits when using the nbody backend (@eshelDror)

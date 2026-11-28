@@ -14,6 +14,7 @@ Detailed API Documentation
    lnlike
    nbody
    plot
+   precession
    priors
    read_input
    results
