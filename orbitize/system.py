@@ -359,7 +359,6 @@ class System:
             self.sys_priors[self.labels.index(mass_label)] = (
                 self.stellar_or_system_mass_prior
             )
-        self.sys_priors, self.labels = self.basis.construct_priors()
         self.reweight_priors = []  # TODO: auto-construct
 
         # if we're fitting absolute astrometry of the star, create an object that
@@ -601,10 +600,9 @@ class System:
         body 0 offsets from ``compute_all_orbits``, in place, for a Keplerian +
         acceleration fit. ``dt`` is measured from the Gaia DR4 reference epoch.
 
-        ``DR4LogProb`` projects the stellar offsets as -(raoff*sin(psi) +
-        deoff*cos(psi)), so the term is subtracted here to give
-        +0.5*acc*dt^2 in the along-scan model, the same sign as ``pm_ra``
-        and ``pm_dec``.
+        ``DR4LogProb`` projects the stellar offsets as raoff*sin(psi) +
+        deoff*cos(psi), so adding the term here gives +0.5*acc*dt^2 in the
+        along-scan model, the same sign as ``pm_ra`` and ``pm_dec``.
 
         Args:
             raoff (np.array of float): N_epochs x N_bodies x N_orbits RA offsets
@@ -617,8 +615,8 @@ class System:
         idx = self.basis.standard_basis_idx
         dt = (np.asarray(epochs) - self.gaia.ref_epoch_mjd) / 365.25  # [yr]
         half_dt2 = 0.5 * dt[:, None] ** 2
-        raoff[:, 0, :] -= half_dt2 * np.atleast_1d(params_arr[idx["acc_ra"]])
-        deoff[:, 0, :] -= half_dt2 * np.atleast_1d(params_arr[idx["acc_dec"]])
+        raoff[:, 0, :] += half_dt2 * np.atleast_1d(params_arr[idx["acc_ra"]])
+        deoff[:, 0, :] += half_dt2 * np.atleast_1d(params_arr[idx["acc_dec"]])
 
     def compute_all_orbits(
         self,

@@ -3008,7 +3008,16 @@ def plot_corner(
                 label_key = "m"
             elif (
                 label_key == "m0" or label_key == "mtot" or label_key.startswith("plx")
-            ) or label_key in ["pm_ra", "pm_dec", "alpha0", "delta0", "u", "v"]:
+            ) or label_key in [
+                "pm_ra",
+                "pm_dec",
+                "alpha0",
+                "delta0",
+                "u",
+                "v",
+                "acc_ra",
+                "acc_dec",
+            ]:
                 body_num = ""
             elif label_key.startswith(("gamma", "sigma")):
                 body_num = ""
@@ -3260,7 +3269,7 @@ def _split_star_offsets_dr4(params, system, epochs_mjd):
 
 
 @plt.style.context("default")
-def plot_dr4_orbit(
+def plot_dr4_orbit_acceleration(
     results,
     system,
     num_orbits_to_plot=100,
@@ -3279,7 +3288,10 @@ def plot_dr4_orbit(
     remove_acceleration=False,
 ):
     """
-    Plot the sky-projected stellar orbit from a Gaia DR4 epoch astrometry fit.
+    Plot the sky-projected stellar orbit from a Gaia DR4 epoch astrometry fit,
+    with options to show or remove the fitted acceleration (``acc_ra``,
+    ``acc_dec``). For fits without an acceleration, use
+    ``Plotter.plot_dr4_orbit`` (``results.plot_dr4_orbit``).
 
     Args:
         results (orbitize.results.Results): Results object with posterior

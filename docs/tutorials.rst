@@ -46,6 +46,7 @@ us if you are still confused).
    tutorials/Gaia_DR4_OHP.ipynb
    tutorials/Gaia_DR4_Gaia4.ipynb
    tutorials/HD160691_Joint_Fit.ipynb
+   tutorials/acceleration_only_fit.ipynb
 
 .. toctree::
    :maxdepth: 1
@@ -72,14 +73,5 @@ us if you are still confused).
    tutorials/abs_astrometry.ipynb
    tutorials/ONeil-ObsPriors.ipynb
 
-.. toctree::
-   :maxdepth: 1
-   :caption: Gaia DR4 Tutorials
-   
-   tutorials/acceleration_only_fit.ipynb
-   tutorials/Eps_Eri_Joint_Fit.ipynb
-   tutorials/Gaia_DR4_EAS.ipynb
-   tutorials/Gaia_DR4_OHP.ipynb
-   
 
 

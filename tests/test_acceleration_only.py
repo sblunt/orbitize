@@ -209,7 +209,7 @@ def test_rejects_both_fit_types():
 
 
 def test_star_offsets_are_acceleration_only():
-    """compute_all_orbits gives no orbit: the star's offsets are -acc*dt^2
+    """compute_all_orbits gives no orbit: the star's offsets are +0.5*acc*dt^2
     (the sign DR4LogProb expects, see System._add_stellar_acceleration)."""
     dr4 = mock_dr4()
     sys = acc_system(dr4=dr4)
@@ -218,8 +218,8 @@ def test_star_offsets_are_acceleration_only():
     raoff, deoff, vz, brightness = sys.compute_all_orbits(params, epochs=dr4.epochs_mjd)
 
     assert raoff.shape == (dr4.n_obs, 1, 1)
-    np.testing.assert_allclose(raoff[:, 0, 0], -0.5 * TRUTH["acc_ra"] * dr4.dt_yr**2)
-    np.testing.assert_allclose(deoff[:, 0, 0], -0.5 * TRUTH["acc_dec"] * dr4.dt_yr**2)
+    np.testing.assert_allclose(raoff[:, 0, 0], 0.5 * TRUTH["acc_ra"] * dr4.dt_yr**2)
+    np.testing.assert_allclose(deoff[:, 0, 0], 0.5 * TRUTH["acc_dec"] * dr4.dt_yr**2)
     assert np.all(vz == 0) and np.all(brightness == 0)
 
 
@@ -233,12 +233,12 @@ def test_dr4_lnlike_matches_hand_calculation():
     params = params_from(sys, TRUTH)
 
     expected = -0.5 * np.sum(np.log(2 * np.pi * dr4.centroid_pos_error_al**2))
-    np.testing.assert_allclose(mcmc._logl(params), expected, rtol=0, atol=1e-8)
+    np.testing.assert_allclose(mcmc._logl(params)[0], expected, rtol=0, atol=1e-8)
 
     for label in ("acc_ra", "acc_dec"):
         off = params.copy()
         off[sys.param_idx[label]] += 0.01
-        assert mcmc._logl(off) < expected
+        assert mcmc._logl(off)[0] < expected
 
 
 def test_least_squares_recovers_acceleration():
@@ -309,9 +309,10 @@ def test_radec_plus_dr4_lnlike_is_sum(tmp_path):
     assert joint.labels == dr4_only.labels
 
     params = params_from(joint, TRUTH)
-    lnlike = lambda s: sampler.MCMC(
-        s, num_temps=1, num_walkers=16, num_threads=1
-    )._logl(params)
+
+    def lnlike(s):
+        mcmc = sampler.MCMC(s, num_temps=1, num_walkers=16, num_threads=1)
+        return mcmc._logl(params)[0]  # _logl returns (lnprob, lnlike, *blobs)
 
     model, _ = joint.compute_model(params)
     radec_lnlike = np.sum(-0.5 * (model / err) ** 2 - np.log(np.sqrt(2 * np.pi) * err))

@@ -124,7 +124,8 @@ def params_from(sys, values):
 
 
 def lnlike(sys, params):
-    return sampler.MCMC(sys, num_temps=1, num_walkers=32, num_threads=1)._logl(params)
+    mcmc = sampler.MCMC(sys, num_temps=1, num_walkers=32, num_threads=1)
+    return mcmc._logl(params)[0]  # _logl returns (lnprob, lnlike, *blobs)
 
 
 def test_labels():
@@ -175,7 +176,7 @@ def test_zero_acceleration_matches_keplerian_fit():
 
 
 def test_acceleration_adds_to_star_only():
-    """compute_all_orbits adds -acc*dt^2 (dt from the DR4 reference epoch) to
+    """compute_all_orbits adds +0.5*acc*dt^2 (dt from the DR4 reference epoch) to
     the star's offsets and leaves the companion's unchanged."""
     dr4 = mock_dr4()
     sys = kep_system(dr4)
@@ -188,10 +189,10 @@ def test_acceleration_adds_to_star_only():
 
     dt = (epochs - REF_EPOCH_MJD) / 365.25
     np.testing.assert_allclose(
-        ra[:, 0, 0] - ra0[:, 0, 0], -0.5 * TRUTH["acc_ra"] * dt**2
+        ra[:, 0, 0] - ra0[:, 0, 0], 0.5 * TRUTH["acc_ra"] * dt**2
     )
     np.testing.assert_allclose(
-        dec[:, 0, 0] - dec0[:, 0, 0], -0.5 * TRUTH["acc_dec"] * dt**2
+        dec[:, 0, 0] - dec0[:, 0, 0], 0.5 * TRUTH["acc_dec"] * dt**2
     )
     np.testing.assert_array_equal(ra[:, 1, 0], ra0[:, 1, 0])
     np.testing.assert_array_equal(dec[:, 1, 0], dec0[:, 1, 0])
