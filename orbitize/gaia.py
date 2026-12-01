@@ -285,8 +285,8 @@ class HGCALogProb:
         self.gaia_sin_phi = np.sin(gaia_scan_phi)
         self.gost_filepath = gost_filepath  # save for saving
 
-        # save the same infor from Hipparcos. we also have the errors on the Hipparcos data
-        self.hipparcos_epoch = hiplogprob.epochs  # in decimal year
+        # save the same info from Hipparcos. we also have the errors on the Hipparcos data
+        self.hipparcos_epoch = hiplogprob.epochs
         self.hipparcos_cos_phi = hiplogprob.cos_phi
         self.hipparcos_sin_phi = hiplogprob.sin_phi
         self.hipparcos_epoch_ra = entry["epoch_ra_hip"]
@@ -534,7 +534,6 @@ class DR4LogProb:
         self.ref_epoch_mjd = ref_epoch_mjd
         self.ra = ra
         self.dec = dec
-        self.time_scale = "tcb"
         self.jitter = float(jitter)
         self.fit_jitter = jitter_prior is not None
         self.jitter_prior = jitter_prior
@@ -568,9 +567,7 @@ class DR4LogProb:
 
         # Decimal years are retained for display/legacy callers, not orbit times.
         self.hipparcos_epoch = np.array([])  # empty
-        self.gaia_epoch = Time(
-            self.epochs_mjd, format="mjd", scale=self.time_scale
-        ).decimalyear
+        self.gaia_epoch = Time(self.epochs_mjd, format="mjd").decimalyear
 
     def linear_fit(self, plx=None, orbit_al=0.0, fit_acceleration=False):
         """
@@ -646,7 +643,6 @@ class DR4LogProb:
         hf.attrs["dr"] = "dr4"
         hf.attrs["dr4_ref_epoch_mjd"] = self.ref_epoch_mjd
         hf.attrs["dr4_time_format"] = "mjd"
-        hf.attrs["dr4_time_scale"] = self.time_scale
         hf.attrs["dr4_jitter"] = self.jitter
         hf.attrs["dr4_fit_jitter"] = self.fit_jitter
         if self.ra is not None:

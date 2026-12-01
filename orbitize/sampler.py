@@ -328,7 +328,11 @@ class Sampler(abc.ABC):
 
             (raoff_model_hip_epoch, deoff_model_hip_epoch, _, _) = (
                 self.system.compute_all_orbits(
-                    params, epochs=Time([1991.25], format="decimalyear").mjd
+                    params,
+                    epochs=Time(
+                        [self.system.hipparcos_IAD.alphadec0_epoch],
+                        format="jyear",
+                    ).mjd,
                 )
             )
 

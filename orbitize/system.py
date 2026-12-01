@@ -477,9 +477,7 @@ class System:
             self.stellar_astrom_epochs,
             self.gaia.ra,
             self.gaia.dec,
-            Time(
-                self.gaia.ref_epoch_mjd, format="mjd", scale=self.gaia.time_scale
-            ).jyear,
+            Time(self.gaia.ref_epoch_mjd, format="mjd").jyear,
         )
 
     def compute_acceleration_model(self, params_arr, epochs=None):
