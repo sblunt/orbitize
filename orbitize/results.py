@@ -409,7 +409,6 @@ class Results:
             dr4_table.convert_bytestring_to_unicode()
             dr4_table.meta.update(
                 time_format=hf.attrs["dr4_time_format"],
-                time_scale=hf.attrs["dr4_time_scale"],
             )
             gaia = orbitize.gaia.DR4LogProb(
                 int(hf.attrs["gaia_num"]),

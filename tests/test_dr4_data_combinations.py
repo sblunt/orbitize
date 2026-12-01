@@ -90,7 +90,7 @@ def mock_dr4(n_obs=30, err=0.05, seed=0):
             "field_of_view": np.zeros(n_obs, dtype=int),
         }
     )
-    data.meta.update(time_format="mjd", time_scale="tcb")
+    data.meta.update(time_format="mjd")
     return gaia.DR4LogProb(
         0, data, ref_epoch_mjd=REF_EPOCH_MJD, ra=ALPHA0_DEG, dec=DELTA0_DEG
     )
