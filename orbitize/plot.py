@@ -2479,7 +2479,7 @@ class Plotter:
                     + params[plx_col] * parallax_sky
                 )
 
-        t_fine_decyr = Time(t_fine_mjd, format="mjd", scale=dr4.time_scale).decimalyear
+        t_fine_decyr = Time(t_fine_mjd, format="mjd").decimalyear
 
         norm_yr = mpl.colors.Normalize(vmin=t_fine_decyr.min(), vmax=t_fine_decyr.max())
 
@@ -2692,7 +2692,7 @@ class Plotter:
             observations = read_input.combine_transits(observations, rng=42)
 
         epochs = np.asarray(observations["obs_time_tcb"])
-        years = Time(epochs, format="mjd", scale=dr4.time_scale).decimalyear
+        years = Time(epochs, format="mjd").decimalyear
         psi = np.asarray(observations["scan_pos_angle"])
         ra, dec = _get_star_offsets_dr4(best, system, epochs)
         reflex_al = ra * np.sin(psi) + dec * np.cos(psi)
@@ -3376,7 +3376,7 @@ def plot_dr4_orbit_acceleration(
         epochs_mjd.max() + 0.5 * 365.25,
         num_epochs_to_plot,
     )
-    t_fine_jyr = Time(t_fine_mjd, format="mjd", scale=dr4.time_scale).jyear
+    t_fine_jyr = Time(t_fine_mjd, format="mjd").jyear
 
     norm_yr = mpl.colors.Normalize(vmin=t_fine_jyr.min(), vmax=t_fine_jyr.max())
 
@@ -3532,9 +3532,7 @@ def _parallax_factors_dr4(dr4, epochs_mjd):
     """
 
     def earth_position(epochs):
-        bary_pos, _ = get_body_barycentric_posvel(
-            "earth", Time(epochs, format="mjd", scale=dr4.time_scale)
-        )
+        bary_pos, _ = get_body_barycentric_posvel("earth", Time(epochs, format="mjd"))
         return bary_pos.x.value, bary_pos.y.value, bary_pos.z.value  # [au]
 
     def factors(ra, dec, xyz):
@@ -3648,8 +3646,8 @@ def plot_dr4_acceleration(
         epochs_mjd.max() + 0.5 * 365.25,
         num_epochs_to_plot,
     )
-    t_fine_jyr = Time(t_fine_mjd, format="mjd", scale=dr4.time_scale).jyear
-    t_data_jyr = Time(epochs_mjd, format="mjd", scale=dr4.time_scale).jyear
+    t_fine_jyr = Time(t_fine_mjd, format="mjd").jyear
+    t_data_jyr = Time(epochs_mjd, format="mjd").jyear
     dt_fine = (t_fine_mjd - dr4.ref_epoch_mjd) / 365.25
     plx_factors_fine = np.array(_parallax_factors_dr4(dr4, t_fine_mjd))
     plx_factors_data = np.array(_parallax_factors_dr4(dr4, epochs_mjd))
