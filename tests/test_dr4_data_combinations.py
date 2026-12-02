@@ -184,26 +184,11 @@ def test_data_combination(tmp_path, fit_type, data, expected):
     assert np.all(np.isfinite(mcmc.results.lnlike))
 
 
-_LOAD_ACC_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Results.load_results does not rebuild the "
-        "acceleration_only / acceleration_and_keplerian_fit settings"
-    ),
-)
-
-
-@pytest.mark.parametrize(
-    "fit_type",
-    [
-        pytest.param("acc_only", marks=_LOAD_ACC_XFAIL),
-        pytest.param("keplerian+acc", marks=_LOAD_ACC_XFAIL),
-        "keplerian",
-    ],
-)
+@pytest.mark.parametrize("fit_type", ["acc_only", "keplerian+acc", "keplerian"])
 def test_save_load_dr4_results(tmp_path, fit_type):
     """Saving and reloading results from a DR4 fit gives back the same
-    System: the same labels and a DR4LogProb likelihood."""
+    System: the same labels, a DR4LogProb likelihood and the same
+    acceleration settings, so the posterior columns still match the labels."""
     sys = make_system(fit_type, "dr4", tmp_path)
     n_walkers = 2 * len(sys.labels)
     mcmc = sampler.MCMC(sys, num_temps=1, num_walkers=n_walkers, num_threads=1)

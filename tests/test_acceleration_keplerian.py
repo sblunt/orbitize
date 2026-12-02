@@ -15,7 +15,22 @@ import pytest
 from astropy.table import Table
 from astropy.time import Time
 
-from orbitize import DATADIR, gaia, hipparcos, plot, priors, read_input, sampler, system
+from matplotlib.collections import PathCollection
+
+import orbitize
+
+from orbitize import (
+    DATADIR,
+    basis,
+    gaia,
+    hipparcos,
+    plot,
+    priors,
+    read_input,
+    sampler,
+    system,
+)
+from orbitize.results import Results
 
 REF_EPOCH_MJD = 57936.375  # J2017.5, the DR4 reference epoch [MJD]
 
@@ -436,3 +451,242 @@ def test_plot_dr4_acceleration(fit):
         "orbit [mas]" if fit == "keplerian+acc" else "residuals [mas]"
     )
     plt.close(fig)
+
+
+def _noiseless_fit():
+    """A Keplerian + acceleration System whose DR4 data are the noiseless model
+    at TRUTH, and a fake posterior made of TRUTH only."""
+    dr4 = mock_dr4()
+    sys = kep_system(dr4)
+    truth = params_from(sys, TRUTH)
+    dr4.centroid_pos_al = plot._model_along_scan_dr4(truth, sys, dr4)
+    fake_results = SimpleNamespace(post=np.tile(truth, (3, 1)), lnlike=np.zeros(3))
+    return dr4, sys, truth, fake_results
+
+
+def _data_points(fig):
+    """Sky positions of the Gaia data markers in plot_dr4_orbit_acceleration."""
+    (points,) = [c for c in fig.axes[0].collections if isinstance(c, PathCollection)]
+    return np.asarray(points.get_offsets())
+
+
+@pytest.mark.parametrize("acceleration", ["include", "remove"])
+def test_plot_dr4_orbit_acceleration_data_points(acceleration):
+    """With noiseless data, the data markers sit on the plotted model: the full
+    stellar motion for acceleration="include", and the orbit only (the fitted
+    acceleration subtracted from the data too) for acceleration="remove"."""
+    dr4, sys, truth, fake_results = _noiseless_fit()
+    plt.switch_backend("Agg")
+    fig = plot.plot_dr4_orbit_acceleration(
+        fake_results,
+        sys,
+        num_orbits_to_plot=2,
+        num_epochs_to_plot=20,
+        data_params=truth,
+        acceleration=acceleration,
+    )
+
+    params = truth.copy()
+    if acceleration == "remove":
+        params[[sys.param_idx["acc_ra"], sys.param_idx["acc_dec"]]] = 0.0
+    expected = np.column_stack(plot._get_star_offsets_dr4(params, sys, dr4.epochs_mjd))
+
+    np.testing.assert_allclose(_data_points(fig), expected, rtol=0, atol=1e-8)
+    plt.close(fig)
+
+
+def test_plot_dr4_orbit_acceleration_show():
+    """acceleration="show" adds one dashed acceleration line per plotted draw."""
+    _, sys, truth, fake_results = _noiseless_fit()
+    plt.switch_backend("Agg")
+    fig = plot.plot_dr4_orbit_acceleration(
+        fake_results,
+        sys,
+        num_orbits_to_plot=2,
+        num_epochs_to_plot=20,
+        data_params=truth,
+        acceleration="show",
+    )
+    dashed = [line for line in fig.axes[0].lines if line.get_linestyle() == "--"]
+    assert len(dashed) == 2
+    plt.close(fig)
+
+
+def test_plot_dr4_orbit_acceleration_bad_input():
+    """acceleration must be a known option, and "show"/"remove" need acc_ra
+    and acc_dec in the fit."""
+    _, sys, truth, fake_results = _noiseless_fit()
+    with pytest.raises(ValueError, match="'include', 'show' or 'remove'"):
+        plot.plot_dr4_orbit_acceleration(fake_results, sys, acceleration="yes")
+
+    no_acc_sys = kep_system(mock_dr4(), acceleration=False)
+    no_acc_results = SimpleNamespace(
+        post=np.tile(params_from(no_acc_sys, TRUTH), (3, 1)), lnlike=np.zeros(3)
+    )
+    with pytest.raises(ValueError, match="needs acc_ra and acc_dec"):
+        plot.plot_dr4_orbit_acceleration(
+            no_acc_results, no_acc_sys, acceleration="remove"
+        )
+
+
+def test_basis_makes_plx_and_mass_priors():
+    """Basis builds the plx and mass priors: a user prior if given, otherwise a
+    Gaussian prior from the value and its error, or the fixed value."""
+    gaussian = basis.Standard(1.0, 0.1, 20.0, 0.5, 1, False)
+    assert isinstance(gaussian.make_plx_prior(), priors.GaussianPrior)
+    assert gaussian.make_plx_prior().mu == 20.0
+    assert gaussian.make_plx_prior().sigma == 0.5
+    assert isinstance(gaussian.make_mass_prior(), priors.GaussianPrior)
+
+    fixed = basis.Standard(1.0, 0, 20.0, 0, 1, False)
+    assert fixed.make_plx_prior() == 20.0
+    assert fixed.make_mass_prior() == 1.0
+
+    plx_prior = priors.UniformPrior(10.0, 30.0)
+    mass_prior = priors.GaussianPrior(1.2, 0.2)
+    custom = basis.Standard(
+        1.0,
+        0.1,
+        20.0,
+        0.5,
+        1,
+        False,
+        plx_prior=plx_prior,
+        stellar_or_system_mass_prior=mass_prior,
+    )
+    assert custom.make_plx_prior() is plx_prior
+    assert custom.make_mass_prior() is mass_prior
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"plx_prior": priors.GaussianPrior(20.0, 0.5)},
+        {"stellar_or_system_mass_prior": priors.GaussianPrior(1.0, 0.1)},
+    ],
+)
+def test_obs_priors_needs_fixed_plx_and_mass(kwargs):
+    """The ObsPriors basis needs a fixed plx and mass, so user priors on them
+    raise an error instead of being ignored."""
+    obs = basis.ObsPriors(1.0, 0, 20.0, 0, 1, False, rv_instruments=[], **kwargs)
+    with pytest.raises(ValueError, match="must be fixed"):
+        obs.construct_priors()
+
+
+def test_print_results_units(capsys):
+    """print_results works for a Keplerian + acceleration fit and gives the
+    acceleration and DR4 position units."""
+    _, sys, truth, _ = _noiseless_fit()
+    Results(
+        sys, sampler_name="MCMC", post=np.tile(truth, (5, 1)), lnlike=np.zeros(5)
+    ).print_results()
+    out = capsys.readouterr().out
+    assert "acc_ra: " in out and "mas/yr^2" in out
+    assert "alpha0: " in out and "sma1: " in out
+
+
+@pytest.mark.parametrize(
+    "prior",
+    [
+        priors.GaussianPrior(20.0, 0.5),
+        priors.GaussianPrior(-3.0, 1.0, no_negatives=False),
+        priors.UniformPrior(-1.0, 2.0),
+        priors.LogUniformPrior(0.01, 10.0),
+        priors.SinPrior(),
+        priors.LinearPrior(-2.0, 3.0),
+        1.25,
+    ],
+)
+def test_prior_dict_round_trip(prior):
+    """prior_to_dict / prior_from_dict rebuild a prior with the same type and
+    arguments, and a fixed value as the same number."""
+    description = priors.prior_to_dict(prior)
+    rebuilt = priors.prior_from_dict(description)
+    assert type(rebuilt) is type(prior)
+    assert priors.prior_to_dict(rebuilt) == description
+
+
+def _saved_kep_acc_system():
+    """Keplerian + acceleration System with user priors on plx and m0, and the
+    sma1 prior changed by hand after the System was made."""
+    sys = system.System(
+        num_secondary_bodies=1,
+        data_table=None,
+        fit_secondary_mass=True,
+        gaia=mock_dr4(),
+        acceleration_and_keplerian_fit=True,
+        plx_prior=priors.GaussianPrior(20.0, 0.5),
+        stellar_or_system_mass_prior=priors.GaussianPrior(1.0, 0.1),
+    )
+    sys.sys_priors[sys.param_idx["sma1"]] = priors.LogUniformPrior(0.5, 5.0)
+    return sys
+
+
+def test_save_load_restores_priors_and_resumes(tmp_path):
+    """Saving and reloading a fit restores every prior, including user priors
+    and ones changed by hand, and the reloaded fit can be sampled again from
+    where it stopped."""
+    sys = _saved_kep_acc_system()
+    n_walkers = 2 * len(sys.labels)
+    start = params_from(sys, TRUTH) + 1e-4 * np.random.default_rng(0).normal(
+        size=(1, n_walkers, len(sys.labels))
+    )
+    mcmc = sampler.MCMC(sys, num_temps=1, num_walkers=n_walkers, num_threads=1)
+    mcmc.curr_pos = start
+    mcmc.run_sampler(n_walkers * 2, burn_steps=0)
+    filename = str(tmp_path / "fit.hdf5")
+    mcmc.results.save_results(filename)
+
+    loaded = Results()
+    loaded.load_results(filename)
+    assert loaded.system.labels == sys.labels
+    for saved, restored in zip(sys.sys_priors, loaded.system.sys_priors):
+        assert priors.prior_to_dict(restored) == priors.prior_to_dict(saved)
+
+    # go back and sample again, starting from the saved walker positions
+    resumed = sampler.MCMC(
+        loaded.system,
+        num_temps=1,
+        num_walkers=n_walkers,
+        num_threads=1,
+        prev_result_filename=filename,
+    )
+    resumed.run_sampler(n_walkers * 2, burn_steps=0)
+    assert np.all(np.isfinite(resumed.results.lnlike))
+    assert len(resumed.results.post) == 2 * len(mcmc.results.post)
+
+
+class _UnsaveablePrior(priors.Prior):
+    """A prior that prior_to_dict can't describe with plain numbers."""
+
+    def draw_samples(self, num_samples):
+        return np.full(num_samples, 20.0)
+
+    def compute_lnprob(self, element_array):
+        return np.zeros(np.shape(element_array))
+
+
+def test_load_warns_about_unsaved_priors(tmp_path):
+    """A prior that can't be saved keeps its default on reload, with a warning
+    that names it."""
+    sys = _saved_kep_acc_system()
+    sys.sys_priors[sys.param_idx["plx"]] = _UnsaveablePrior()
+    post = np.tile(params_from(sys, TRUTH), (5, 1))
+    filename = str(tmp_path / "fit.hdf5")
+    fit = Results(
+        sys,
+        sampler_name="MCMC",
+        post=post,
+        lnlike=np.zeros(5),
+        version_number=orbitize.__version__,
+    )
+    fit.save_results(filename)
+
+    loaded = Results()
+    with pytest.warns(UserWarning, match=r"plx \(_UnsaveablePrior\)"):
+        loaded.load_results(filename)
+    # the other priors are still restored
+    sma_prior = loaded.system.sys_priors[loaded.system.param_idx["sma1"]]
+    assert priors.prior_to_dict(sma_prior) == priors.prior_to_dict(
+        priors.LogUniformPrior(0.5, 5.0)
+    )

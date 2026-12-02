@@ -1,3 +1,5 @@
+import json
+
 import matplotlib.pyplot as plt
 import numpy as np
 from astropy import table
@@ -334,6 +336,8 @@ class System:
             rv=contains_rv,
             rv_instruments=self.rv_instruments,
             gaia_dr4=self.gaia if contains_gaiadr4 else None,
+            plx_prior=self.plx_prior,
+            stellar_or_system_mass_prior=self.stellar_or_system_mass_prior,
             **self.extra_basis_kwargs,
         )
 
@@ -352,13 +356,6 @@ class System:
         else:
             self.sys_priors, self.labels = self.basis.construct_priors()
 
-        if self.plx_prior is not None:
-            self.sys_priors[self.labels.index("plx")] = self.plx_prior
-        if self.stellar_or_system_mass_prior is not None:
-            mass_label = "m0" if self.fit_secondary_mass else "mtot"
-            self.sys_priors[self.labels.index(mass_label)] = (
-                self.stellar_or_system_mass_prior
-            )
         self.reweight_priors = []  # TODO: auto-construct
 
         # if we're fitting absolute astrometry of the star, create an object that
@@ -447,8 +444,13 @@ class System:
             )
 
         # parallax, then position & proper motion of the star (from
-        # set_gaia_dr4_priors), then the acceleration terms
-        self.sys_priors = [priors.UniformPrior(0.0, 1000.0)]  # [mas]
+        # set_gaia_dr4_priors), then the acceleration terms. The parallax
+        # prior is plx_prior if one was given (stored on the Basis), otherwise
+        # broad and uniform.
+        plx_prior = self.basis.plx_prior
+        if plx_prior is None:
+            plx_prior = priors.UniformPrior(0.0, 1000.0)  # [mas]
+        self.sys_priors = [plx_prior]
         self.labels = ["plx"]
         self.basis.set_gaia_dr4_priors(self.sys_priors, self.labels)
         if isinstance(self.gaia, DR4LogProb) and self.gaia.fit_jitter:
@@ -591,6 +593,16 @@ class System:
         hf.attrs["use_rebound"] = self.use_rebound
 
         hf.attrs["acceleration_only"] = self.acceleration_only
+        hf.attrs["acceleration_and_keplerian_fit"] = self.acceleration_and_keplerian_fit
+
+        # the priors, including any set by hand after the System was made, so
+        # a reloaded fit can be sampled again with the same priors
+        hf.attrs["sys_priors"] = json.dumps(
+            {
+                label: priors.prior_to_dict(prior)
+                for label, prior in zip(self.labels, self.sys_priors)
+            }
+        )
 
     def _add_stellar_acceleration(self, raoff, deoff, params_arr, epochs):
         """

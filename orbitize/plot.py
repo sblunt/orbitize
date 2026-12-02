@@ -3284,8 +3284,7 @@ def plot_dr4_orbit_acceleration(
     plot_map=False,
     include_planet=False,
     planet_to_plot=1,
-    show_acceleration=False,
-    remove_acceleration=False,
+    acceleration="include",
 ):
     """
     Plot the sky-projected stellar orbit from a Gaia DR4 epoch astrometry fit,
@@ -3315,14 +3314,19 @@ def plot_dr4_orbit_acceleration(
         include_planet (bool): add a separate purple companion-orbit panel.
             Default: False. Requires fig=None.
         planet_to_plot (int): companion index, starting at 1. Default: 1.
-        show_acceleration (bool): if True, overplot the acceleration part of
-            each stellar track as a dashed grey line. Requires ``acc_ra`` and
-            ``acc_dec`` in the fit. Default: False.
-        remove_acceleration (bool): if True, set ``acc_ra`` and ``acc_dec`` to
-            zero in every plotted draw and in ``data_params``, so the tracks
-            show the orbit only and the acceleration is left in the data
-            points. The fit itself is unchanged. Requires ``acc_ra`` and
-            ``acc_dec`` in the fit. Default: False.
+        acceleration (str): how to treat the fitted acceleration (``acc_ra``,
+            ``acc_dec``). One of:
+
+            - ``"include"`` (default): the tracks and data points include the
+              acceleration.
+            - ``"show"``: as ``"include"``, and also overplot the acceleration
+              part of each track as a dashed grey line.
+            - ``"remove"``: subtract the fitted acceleration from both the
+              tracks and the data points, so the tracks show the orbit only
+              and the data scatter around them. The fit itself is unchanged.
+
+            ``"show"`` and ``"remove"`` require ``acc_ra`` and ``acc_dec`` in
+            the fit.
     Returns:
         matplotlib.pyplot.Figure
 
@@ -3333,22 +3337,26 @@ def plot_dr4_orbit_acceleration(
         that anchor and its error segment are the observed AL residual and
         stored AL uncertainty, optionally combined with jitter.
 
-    Written: Clarissa Do O, 2026
+    Adapted from ``Plotter.plot_dr4_orbit`` (Clarissa Do O, 2026) by Rifah
+    Tasnim, 2026, to show or remove the fitted acceleration.
     """
 
     dr4 = system.gaia
     post = results.post
 
-    if (show_acceleration or remove_acceleration) and "acc_ra" not in system.param_idx:
+    if acceleration not in ("include", "show", "remove"):
+        raise ValueError("acceleration must be 'include', 'show' or 'remove'.")
+    if acceleration != "include" and "acc_ra" not in system.param_idx:
         raise ValueError(
-            "show_acceleration and remove_acceleration need acc_ra and acc_dec "
-            "in the fit (System(acceleration_and_keplerian_fit=True) or "
+            f"acceleration='{acceleration}' needs acc_ra and acc_dec in the fit "
+            "(System(acceleration_and_keplerian_fit=True) or "
             "System(acceleration_only=True))."
         )
-    # parameters zeroed in every plotted draw when removing the acceleration
+    # parameters zeroed in the plotted tracks and anchors when removing the
+    # acceleration
     acc_idx = (
         [system.param_idx["acc_ra"], system.param_idx["acc_dec"]]
-        if remove_acceleration
+        if acceleration == "remove"
         else []
     )
 
@@ -3414,7 +3422,7 @@ def plot_dr4_orbit_acceleration(
         lc.set_array(t_fine_jyr)
         ax.add_collection(lc)
 
-        if show_acceleration:
+        if acceleration == "show":
             _, acc_fine = _split_star_offsets_dr4(params, system, t_fine_mjd)
             ax.plot(
                 acc_fine[0],
@@ -3430,10 +3438,15 @@ def plot_dr4_orbit_acceleration(
     if data_params is None:
         data_params = post[np.nanargmax(results.lnlike)]
     data_params = np.copy(data_params)
-    data_params[acc_idx] = 0.0
+    # The anchor follows the plotted tracks (acceleration zeroed when removing
+    # it). The AL residual is always taken against the full model, so with
+    # acceleration="remove" the fitted acceleration is subtracted from the data
+    # as well, and the points scatter around the orbit-only tracks.
+    anchor_params = np.copy(data_params)
+    anchor_params[acc_idx] = 0.0
 
     scan_unit = np.column_stack((dr4.sin_scan, dr4.cos_scan))
-    ra_anchor, de_anchor = _get_star_offsets_dr4(data_params, system, epochs_mjd)
+    ra_anchor, de_anchor = _get_star_offsets_dr4(anchor_params, system, epochs_mjd)
     anchor_points = np.column_stack((ra_anchor, de_anchor))
     al_residual = dr4.centroid_pos_al - _model_along_scan_dr4(data_params, system, dr4)
     al_points = anchor_points + al_residual[:, None] * scan_unit

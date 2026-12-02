@@ -39,6 +39,8 @@ class Basis(abc.ABC):
         rv=False,
         rv_instruments=None,
         gaia_dr4=None,
+        plx_prior=None,
+        stellar_or_system_mass_prior=None,
     ):
         self.stellar_or_system_mass = stellar_or_system_mass
         self.mass_err = mass_err
@@ -51,6 +53,8 @@ class Basis(abc.ABC):
         self.rv = rv
         self.rv_instruments = rv_instruments
         self.gaia_dr4 = gaia_dr4
+        self.plx_prior = plx_prior
+        self.stellar_or_system_mass_prior = stellar_or_system_mass_prior
         self.acceleration_and_keplerian_fit = False
 
         # Define dictionary of default priors to be updated as new basis sets are added
@@ -196,12 +200,38 @@ class Basis(abc.ABC):
         else:
             labels_arr.append("mtot")
 
+        priors_arr.append(self.make_mass_prior())
+
+    def make_plx_prior(self):
+        """
+        Prior on the parallax: ``plx_prior`` if one was given, otherwise a
+        Gaussian prior from ``plx`` and ``plx_err``, or ``plx`` itself (fixed)
+        if ``plx_err`` is 0.
+
+        Returns:
+            orbitize.priors.Prior or float: parallax prior [mas]
+        """
+        if self.plx_prior is not None:
+            return self.plx_prior
+        if self.plx_err > 0:
+            return priors.GaussianPrior(self.plx, self.plx_err)
+        return self.plx
+
+    def make_mass_prior(self):
+        """
+        Prior on the stellar mass (``m0``) or total system mass (``mtot``):
+        ``stellar_or_system_mass_prior`` if one was given, otherwise a Gaussian
+        prior from ``stellar_or_system_mass`` and ``mass_err``, or
+        ``stellar_or_system_mass`` itself (fixed) if ``mass_err`` is 0.
+
+        Returns:
+            orbitize.priors.Prior or float: mass prior [M_sol]
+        """
+        if self.stellar_or_system_mass_prior is not None:
+            return self.stellar_or_system_mass_prior
         if self.mass_err > 0:
-            priors_arr.append(
-                priors.GaussianPrior(self.stellar_or_system_mass, self.mass_err)
-            )
-        else:
-            priors_arr.append(self.stellar_or_system_mass)
+            return priors.GaussianPrior(self.stellar_or_system_mass, self.mass_err)
+        return self.stellar_or_system_mass
 
     # -------------------------------------------------------------
     def set_acceleration_priors(self, priors_arr, labels_arr):
@@ -254,6 +284,11 @@ class ObsPriors(Basis):
         mass_err (float): uncertainty on 'stellar_or_system_mass', in M_sol
         plx (float): mean parallax of the system, in mas
         plx_err (float): uncertainty on 'plx', in mas
+        plx_prior (orbitize.priors.Prior, optional): prior on the parallax,
+            used instead of ``plx`` and ``plx_err`` (default: None)
+        stellar_or_system_mass_prior (orbitize.priors.Prior, optional): prior
+            on the stellar or total system mass, used instead of
+            ``stellar_or_system_mass`` and ``mass_err`` (default: None)
         num_secondary_bodies (int): number of secondary bodies in the system, should be at least 1
         fit_secondary_mass (bool): if True, include the dynamical mass of orbitting body as fitted parameter, if False,
             'stellar_or_system_mass' is taken to be total mass
@@ -282,8 +317,9 @@ class ObsPriors(Basis):
         rv_instruments=None,
         tau_ref_epoch=58849,
         gaia_dr4=None,
+        plx_prior=None,
+        stellar_or_system_mass_prior=None,
     ):
-
         self.tau_ref_epoch = tau_ref_epoch
 
         if (
@@ -308,6 +344,8 @@ class ObsPriors(Basis):
             False,
             None,
             gaia_dr4=gaia_dr4,
+            plx_prior=plx_prior,
+            stellar_or_system_mass_prior=stellar_or_system_mass_prior,
         )
 
     def construct_priors(self):
@@ -336,14 +374,14 @@ class ObsPriors(Basis):
 
         # Add parallax prior
         basis_labels.append("plx")
-        if self.plx_err > 0:
+        if self.plx_err > 0 or self.plx_prior is not None:
             raise ValueError("Parallax must be fixed for this prior type.")
         else:
             basis_priors.append(self.plx)
 
         # Add mass priors
         basis_labels.append("mtot")
-        if self.mass_err > 0:
+        if self.mass_err > 0 or self.stellar_or_system_mass_prior is not None:
             raise ValueError("Mtot must be fixed for this prior type.")
         else:
             basis_priors.append(self.stellar_or_system_mass)
@@ -436,6 +474,11 @@ class Standard(Basis):
         mass_err (float): uncertainty on 'stellar_or_system_mass', in M_sol
         plx (float): mean parallax of the system, in mas
         plx_err (float): uncertainty on 'plx', in mas
+        plx_prior (orbitize.priors.Prior, optional): prior on the parallax,
+            used instead of ``plx`` and ``plx_err`` (default: None)
+        stellar_or_system_mass_prior (orbitize.priors.Prior, optional): prior
+            on the stellar or total system mass, used instead of
+            ``stellar_or_system_mass`` and ``mass_err`` (default: None)
         num_secondary_bodies (int): number of secondary bodies in the system, should be at least 1
         fit_secondary_mass (bool): if True, include the dynamical mass of orbitting body as fitted parameter, if False,
             'stellar_or_system_mass' is taken to be total mass
@@ -461,8 +504,9 @@ class Standard(Basis):
         rv=False,
         rv_instruments=None,
         gaia_dr4=None,
+        plx_prior=None,
+        stellar_or_system_mass_prior=None,
     ):
-
         super().__init__(
             stellar_or_system_mass,
             mass_err,
@@ -475,6 +519,8 @@ class Standard(Basis):
             rv,
             rv_instruments,
             gaia_dr4=gaia_dr4,
+            plx_prior=plx_prior,
+            stellar_or_system_mass_prior=stellar_or_system_mass_prior,
         )
 
     def construct_priors(self):
@@ -503,10 +549,7 @@ class Standard(Basis):
 
         # Add parallax prior
         basis_labels.append("plx")
-        if self.plx_err > 0:
-            basis_priors.append(priors.GaussianPrior(self.plx, self.plx_err))
-        else:
-            basis_priors.append(self.plx)
+        basis_priors.append(self.make_plx_prior())
 
         # Add hipparcos priors if necessary
         if self.hipparcos_IAD is not None:
@@ -561,6 +604,11 @@ class Period(Basis):
         mass_err (float): uncertainty on 'stellar_or_system_mass', in M_sol
         plx (float): mean parallax of the system, in mas
         plx_err (float): uncertainty on 'plx', in mas
+        plx_prior (orbitize.priors.Prior, optional): prior on the parallax,
+            used instead of ``plx`` and ``plx_err`` (default: None)
+        stellar_or_system_mass_prior (orbitize.priors.Prior, optional): prior
+            on the stellar or total system mass, used instead of
+            ``stellar_or_system_mass`` and ``mass_err`` (default: None)
         num_secondary_bodies (int): number of secondary bodies in the system, should be at least 1
         fit_secondary_mass (bool): if True, include the dynamical mass of orbitting body as fitted parameter, if False,
             'stellar_or_system_mass' is taken to be total mass
@@ -586,8 +634,9 @@ class Period(Basis):
         rv=False,
         rv_instruments=None,
         gaia_dr4=None,
+        plx_prior=None,
+        stellar_or_system_mass_prior=None,
     ):
-
         super().__init__(
             stellar_or_system_mass,
             mass_err,
@@ -600,6 +649,8 @@ class Period(Basis):
             rv,
             rv_instruments,
             gaia_dr4=gaia_dr4,
+            plx_prior=plx_prior,
+            stellar_or_system_mass_prior=stellar_or_system_mass_prior,
         )
 
     def construct_priors(self):
@@ -628,10 +679,7 @@ class Period(Basis):
 
         # Add parallax prior
         basis_labels.append("plx")
-        if self.plx_err > 0:
-            basis_priors.append(priors.GaussianPrior(self.plx, self.plx_err))
-        else:
-            basis_priors.append(self.plx)
+        basis_priors.append(self.make_plx_prior())
 
         # Add hipparcos priors if necessary
         if self.hipparcos_IAD is not None:
@@ -746,8 +794,9 @@ class OFTeIBasis(Basis):
         rv=False,
         rv_instruments=None,
         gaia_dr4=None,
+        plx_prior=None,
+        stellar_or_system_mass_prior=None,
     ):
-
         super().__init__(
             stellar_or_system_mass,
             mass_err,
@@ -760,6 +809,8 @@ class OFTeIBasis(Basis):
             rv,
             rv_instruments,
             gaia_dr4,
+            plx_prior=plx_prior,
+            stellar_or_system_mass_prior=stellar_or_system_mass_prior,
         )
         if fit_secondary_mass:
             raise ValueError("Secondary mass not supported yet for OFTeI basis")
@@ -804,10 +855,7 @@ class OFTeIBasis(Basis):
 
         # Add parallax prior
         basis_labels.append("plx")
-        if self.plx_err > 0:
-            basis_priors.append(priors.GaussianPrior(self.plx, self.plx_err))
-        else:
-            basis_priors.append(self.plx)
+        basis_priors.append(self.make_plx_prior())
 
         # Add hipparcos priors if necessary
         if self.hipparcos_IAD is not None:
@@ -861,8 +909,9 @@ class OFTeIGaiaBasis(Basis):
         rv=False,
         rv_instruments=None,
         gaia_dr4=None,
+        plx_prior=None,
+        stellar_or_system_mass_prior=None,
     ):
-
         super().__init__(
             stellar_or_system_mass,
             mass_err,
@@ -875,6 +924,8 @@ class OFTeIGaiaBasis(Basis):
             rv,
             rv_instruments,
             gaia_dr4,
+            plx_prior=plx_prior,
+            stellar_or_system_mass_prior=stellar_or_system_mass_prior,
         )
         # TODO: raise error
         if not fit_secondary_mass:
@@ -916,10 +967,7 @@ class OFTeIGaiaBasis(Basis):
 
         # Add parallax prior
         basis_labels.append("plx")
-        if self.plx_err > 0:
-            basis_priors.append(priors.GaussianPrior(self.plx, self.plx_err))
-        else:
-            basis_priors.append(self.plx)
+        basis_priors.append(self.make_plx_prior())
 
         # Add hipparcos priors if necessary
         if self.hipparcos_IAD is not None:
@@ -992,6 +1040,11 @@ class SemiAmp(Basis):
         mass_err (float): uncertainty on 'stellar_or_system_mass', in M_sol
         plx (float): mean parallax of the system, in mas
         plx_err (float): uncertainty on 'plx', in mas
+        plx_prior (orbitize.priors.Prior, optional): prior on the parallax,
+            used instead of ``plx`` and ``plx_err`` (default: None)
+        stellar_or_system_mass_prior (orbitize.priors.Prior, optional): prior
+            on the stellar or total system mass, used instead of
+            ``stellar_or_system_mass`` and ``mass_err`` (default: None)
         num_secondary_bodies (int): number of secondary bodies in the system, should be at least 1
         fit_secondary_mass (bool): if True, include the dynamical mass of orbitting body as fitted parameter, if False,
             'stellar_or_system_mass' is taken to be total mass
@@ -1017,6 +1070,8 @@ class SemiAmp(Basis):
         rv=False,
         rv_instruments=None,
         gaia_dr4=None,
+        plx_prior=None,
+        stellar_or_system_mass_prior=None,
     ):
         super().__init__(
             stellar_or_system_mass,
@@ -1030,6 +1085,8 @@ class SemiAmp(Basis):
             rv,
             rv_instruments,
             gaia_dr4=gaia_dr4,
+            plx_prior=plx_prior,
+            stellar_or_system_mass_prior=stellar_or_system_mass_prior,
         )
 
     def construct_priors(self):
@@ -1060,10 +1117,7 @@ class SemiAmp(Basis):
 
         # Add parallax prior
         basis_labels.append("plx")
-        if self.plx_err > 0:
-            basis_priors.append(priors.GaussianPrior(self.plx, self.plx_err))
-        else:
-            basis_priors.append(self.plx)
+        basis_priors.append(self.make_plx_prior())
 
         # Add hip_iad priors if necessary
         if self.hipparcos_IAD is not None:
@@ -1083,12 +1137,7 @@ class SemiAmp(Basis):
             self.set_rv_priors(basis_priors, basis_labels)
 
         # Add star mass prior (for now, regardless of whether 'fit_secondary_mass' is true)
-        if self.mass_err > 0:
-            basis_priors.append(
-                priors.GaussianPrior(self.stellar_or_system_mass, self.mass_err)
-            )
-        else:
-            basis_priors.append(self.stellar_or_system_mass)
+        basis_priors.append(self.make_mass_prior())
 
         basis_labels.append("m0")
 
@@ -1319,6 +1368,11 @@ class XYZ(Basis):
         mass_err (float): uncertainty on 'stellar_or_system_mass', in M_sol
         plx (float): mean parallax of the system, in mas
         plx_err (float): uncertainty on 'plx', in mas
+        plx_prior (orbitize.priors.Prior, optional): prior on the parallax,
+            used instead of ``plx`` and ``plx_err`` (default: None)
+        stellar_or_system_mass_prior (orbitize.priors.Prior, optional): prior
+            on the stellar or total system mass, used instead of
+            ``stellar_or_system_mass`` and ``mass_err`` (default: None)
         num_secondary_bodies (int): number of secondary bodies in the system, should be at least 1
         fit_secondary_mass (bool): if True, include the dynamical mass of orbitting body as fitted parameter, if False,
             'stellar_or_system_mass' is taken to be total mass
@@ -1352,8 +1406,9 @@ class XYZ(Basis):
         rv=False,
         rv_instruments=None,
         gaia_dr4=None,
+        plx_prior=None,
+        stellar_or_system_mass_prior=None,
     ):
-
         super().__init__(
             stellar_or_system_mass,
             mass_err,
@@ -1366,6 +1421,8 @@ class XYZ(Basis):
             rv,
             rv_instruments,
             gaia_dr4=gaia_dr4,
+            plx_prior=plx_prior,
+            stellar_or_system_mass_prior=stellar_or_system_mass_prior,
         )
 
         self.data_table = data_table
@@ -1527,10 +1584,7 @@ class XYZ(Basis):
 
         # Add parallax prior
         basis_labels.append("plx")
-        if self.plx_err > 0:
-            basis_priors.append(priors.GaussianPrior(self.plx, self.plx_err))
-        else:
-            basis_priors.append(self.plx)
+        basis_priors.append(self.make_plx_prior())
 
         # Add hip_iad priors if necessary
         if self.hipparcos_IAD is not None:
