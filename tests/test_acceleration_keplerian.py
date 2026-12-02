@@ -14,11 +14,9 @@ import numpy as np
 import pytest
 from astropy.table import Table
 from astropy.time import Time
-
 from matplotlib.collections import PathCollection
 
 import orbitize
-
 from orbitize import (
     DATADIR,
     basis,
@@ -515,7 +513,7 @@ def test_plot_dr4_orbit_acceleration_show():
 def test_plot_dr4_orbit_acceleration_bad_input():
     """acceleration must be a known option, and "show"/"remove" need acc_ra
     and acc_dec in the fit."""
-    _, sys, truth, fake_results = _noiseless_fit()
+    _, sys, _, fake_results = _noiseless_fit()
     with pytest.raises(ValueError, match="'include', 'show' or 'remove'"):
         plot.plot_dr4_orbit_acceleration(fake_results, sys, acceleration="yes")
 
