@@ -50,6 +50,10 @@ User Guide:
 Changelog:
 ++++++++++
 
+**4.1.0 (TBD)**
+
+- new optional ``orbitize.ltt`` module and ``LTTSystem`` class for the light-travel-time (Roemer delay) correction to relative astrometry of wide, nearby, edge-on companions (@michellehill63)
+
 **4.0.0 (2026-11-19)**
 
 - fixed a bug with the output units of RV fits when using the nbody backend (@eshelDror)

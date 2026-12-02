@@ -11,6 +11,7 @@ Detailed API Documentation
    gaia
    hipparcos
    kepler
+   ltt
    lnlike
    nbody
    plot
