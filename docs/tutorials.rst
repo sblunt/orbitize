@@ -58,6 +58,7 @@ us if you are still confused).
    tutorials/dynesty_tutorial.ipynb
    tutorials/Nautilus_tutorial.ipynb
    tutorials/OFTeI_tutorial.ipynb
+   tutorials/LTT_tutorial.ipynb
 
 .. toctree::
    :maxdepth: 1
