@@ -2,10 +2,15 @@
 Module to read user input from files and create standardized input for orbitize
 """
 
+from importlib import import_module
+
 import numpy as np
 from astropy import units as u
+from astropy.coordinates import SkyCoord, name_resolve
 from astropy.io.ascii import read, write
-from astropy.table import Table
+from astropy.io.votable import parse_single_table
+from astropy.io.votable.tree import TableElement
+from astropy.table import Table, vstack
 
 VALID_ATTRS = [
     "raoff",
@@ -494,10 +499,94 @@ def from_ohp_file(filename):
     return output_table
 
 
-def from_dl2(filename, source_id, agis_only=True):
-    """Read native EAS prerelease XML (2026-06-26) for one star.
+def download_gaia_dr4(target, *, radius=30 * u.arcsec, agis_only=True):
+    """Download Gaia DR4 epoch astrometry for a star name or source ID.
 
-    Specify the star's integer Gaia ``source_id``.
+    Names are resolved through Astropy's Sesame resolver, with SIMBAD, NED,
+    and VizieR fallbacks. Catalogue positions are propagated to J2000 using
+    their proper motions; exactly one source must match within one arcsecond.
+    Supply a DR4 source ID directly when the name match is ambiguous.
+
+    Args:
+        target (str or int): Star name or Gaia DR4 source ID.
+        radius (astropy.units.Quantity): Catalogue search radius around the
+            resolved position. Default 30 arcsec; increase for large motions.
+        agis_only (bool): Keep only CCD measurements used by AGIS. Default True.
+
+    Returns:
+        astropy.table.Table: CCD measurements ready for ``gaia.DR4LogProb``,
+        with barycentric MJD(TCB) epochs, positions/errors in mas and scan
+        angles in radians. The resolved ID is in ``meta['source_id']``.
+        Transit averaging is left to :func:`combine_transits`.
+
+    Notes:
+        Requires the public DR4 archive. The native epoch table must have the
+        schema supported by :func:`from_dl2`, including source-level XML
+        parameters in the public DR4 files.
+    """
+    archive = import_module("astroquery.gaia").Gaia
+    target = str(target).strip()
+    if target.isdecimal():
+        source_id = int(target)
+    else:
+        with name_resolve.sesame_database.set("all"):
+            position = SkyCoord.from_name(target)
+        candidates = archive.launch_job_async(
+            f"SELECT source_id, ra, dec, pmra, pmdec, ref_epoch "
+            f"FROM gaiadr4.gaia_source WHERE 1=CONTAINS("
+            f"POINT('ICRS', ra, dec), CIRCLE('ICRS', "
+            f"{position.ra.deg}, {position.dec.deg}, {radius.to_value(u.deg)}))"
+        ).get_results()
+        dt = np.asarray(candidates["ref_epoch"]) - 2000.0
+        dec = np.asarray(candidates["dec"])
+        ra_j2000 = np.asarray(candidates["ra"]) - (
+            np.ma.filled(candidates["pmra"], 0.0)
+            * dt
+            / (3_600_000 * np.cos(np.deg2rad(dec)))
+        )
+        dec_j2000 = dec - np.ma.filled(candidates["pmdec"], 0.0) * dt / 3_600_000
+        separations = position.separation(SkyCoord(ra_j2000, dec_j2000, unit="deg"))
+        matches = candidates[separations < 1 * u.arcsec]
+        if len(matches) != 1:
+            raise ValueError(
+                f"Found {len(matches)} Gaia DR4 matches for {target!r}. "
+                "Supply the source_id directly or adjust radius."
+            )
+        source_id = int(matches["source_id"][0])
+
+    products = archive.load_data(
+        ids=[source_id],
+        data_release="Gaia DR4",
+        retrieval_type="EPOCH_ASTROMETRY",
+        data_structure="DATAMODEL_STANDARD",
+        format="votable",
+        avoid_datatype_check=True,
+    )
+    tables = []
+    for product in products.values():
+        for table in [product] if isinstance(product, Table) else product:
+            columns = (
+                table.colnames
+                if isinstance(table, Table)
+                else [field.name for field in table.fields]
+            )
+            if "obs_time_tcb" in columns:
+                tables.append(from_dl2(table, source_id, agis_only))
+    if not tables:
+        raise ValueError(f"No supported epoch astrometry returned for {source_id}.")
+    data = from_ohp_file(vstack(tables, metadata_conflicts="silent"))
+    data.meta.update(
+        source_id=source_id, data_release="Gaia DR4", input_format="gaia_datalink"
+    )
+    return data
+
+
+def from_dl2(filename, source_id, agis_only=True):
+    """Read native Gaia DR4 or EAS prerelease XML for one star.
+
+    Supply an XML filename, file-like object, VOTable TableElement, or
+    Astropy table, and the star's integer Gaia ``source_id``. Source-level
+    XML parameters ``source_id``, ``ra0``, and ``dec0`` become columns.
     Returns one row per CCD, keeping AGIS-used measurements by default.
     No additional validity filtering or transit averaging.
 
@@ -507,8 +596,37 @@ def from_dl2(filename, source_id, agis_only=True):
     Source/transit IDs, CCD index (0=SM, 1..9=AF), AGIS flag, field of view,
     and the position reference ``ra0, dec0`` are retained; other fields are not.
     """
-    data = Table.read(filename, format="votable")
+    if isinstance(filename, Table):
+        data = filename.copy()
+    else:
+        table = (
+            filename
+            if isinstance(filename, TableElement)
+            else parse_single_table(filename)
+        )
+        data = table.to_table(use_names_over_ids=True)
+        for param in table.params:
+            if param.name == "source_id":
+                data.meta["input_format"] = "gaia_datalink"
+            if (
+                param.name in ("source_id", "ra0", "dec0")
+                and param.name not in data.colnames
+            ):
+                data[param.name] = np.full(len(data), param.value)
+                data[param.name].unit = param.unit
     data = data[data["source_id"] == source_id]
+    if len(data) == 0:
+        raise ValueError(f"No epoch astrometry found for source_id={source_id}.")
+    for name, unit in {
+        "obs_time_tcb": u.ns,
+        "obs_time_bary_corr": u.ns,
+        "scan_pos_angle": u.deg,
+        "centroid_pos_al": u.mas,
+        "centroid_pos_error_al": u.mas,
+        "ipd_error_al": u.mas,
+    }.items():
+        if data[name].unit is not None and data[name].unit != unit:
+            raise ValueError(f"Native EAS column '{name}' must use units of {unit}.")
 
     # Unpack each CCD into a row; repeat the shared transit information.
     sizes = [np.size(value) for value in data["obs_time_tcb"]]
@@ -569,7 +687,7 @@ def from_dl2(filename, source_id, agis_only=True):
     output_table.meta.update(
         time_format="mjd",
         time_scale="tcb",
-        input_format="eas_prerelease",
+        input_format=data.meta.get("input_format", "eas_prerelease"),
     )
     return output_table
 
@@ -671,10 +789,9 @@ def combine_transits(data, method=bootstrap_transit, **kwargs):
     ):
         output[name].unit = data[name].unit
 
-    if "parallax_factor_ac" in grouped.colnames:
-        output["parallax_factor_ac"] = grouped["parallax_factor_ac"][
-            grouped.groups.indices[:-1]
-        ]
+    for name in ("parallax_factor_ac", "ra0", "dec0"):
+        if name in grouped.colnames:
+            output[name] = grouped[name][grouped.groups.indices[:-1]]
 
     output.meta.update(data.meta, observation_level="transit")
     return output
