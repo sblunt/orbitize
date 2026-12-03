@@ -530,7 +530,7 @@ class gamma_rv(Marginalizer):
             self.REQ_PARAMS = ("sma1", "ecc1", "inc1", "aop1", "pan1", "tau1", "plx", "m0", "m1")
             self.fit_basis = "Standard"
         else:
-            raise ValueError(f"gamma_rv marginalizer does not support basis {type(fit_basis)}")
+            raise TypeError(f"gamma_rv marginalizer does not support basis {type(fit_basis)}")
 
         instrument_names = np.unique(np.array(instruments))
         self.n_insts = len(instrument_names)
