@@ -62,6 +62,7 @@ class Marginalizer(abc.ABC):
             beta_hat: conditional MAP values
             W: covariance matrix corresponding to observations y
             W_inv: inverse of the covariance matrix W, if calculated previously. (default: None)
+            W_absdet: absolute determinant of the covariance matrix W, if calculated previously (default: None)
             add_error_norm: if True, include the -1/2 log|W| term (needed if fitting for jitter
                 or want a result consistent with other methods). (default: True).
 
@@ -378,9 +379,9 @@ class OFTeI_DR4_gaia(Marginalizer):
         covariance matrix describing their conditional posterior uncertainties
 
         Args:
-            Y (np.array of float): (2 * n_obs) array of observations (sep on top, PA-g on bottom)
-            D (np.array of float): (2 * n_obs) x 2 design matrix
-            W (np.array of float): 2n x 2n covariance matrix corresponding to observations Y
+            Y (np.array of float): (n_obs) array of observations
+            D (np.array of float): (n_obs) x 7 design matrix
+            W (np.array of float): n x n covariance matrix corresponding to observations Y
             W_inv (np.array of float): inverse of `W` if calculated previously (default: None)
 
         Returns:
@@ -480,16 +481,18 @@ class gamma_rv(Marginalizer):
     """
     OFTeI marginalizer for offset of radial velocity.
 
-    Currently only applicable to 1 non-massive companion.
-    REQ_PARAMS = ["sma1", "ecc1", "inc1", "aop1", "pan1", "tau1", "plx", "per1", "m0"] + ["sigma_{instrument}" for instrument]
+    Currently only applicable to 1 companion.
+    REQ_PARAMS = orbital parameters and masses depending on basis + ["sigma_{instrument}" for instrument]
     MARG_PARAMS = ["gamma_{instrument}" for instrument]
 
     Args:
-        epochs (np.array of float): epochs of rv data
-        rv (np.array of float): Radial velocity data
+        epochs (np.array of float): epochs of rv data of the primary
+        rv (np.array of float): Radial velocity data of the primary
         rv_err (np.array of float): Radial velocity data errors
         instruments (np.array of string): Instruments associated with each measurement, in the same order as `rv`
         tau_ref_epoch (float): Tau Reference Epoch
+        fit_basis (orbitize.basis): The fitting basis, currently supports Standard, OFTeIBasis, and OFTeIGaiaBasis
+        tau_ref_epoch (float): Tau reference epoch (default: kepler.DEFAULT_TAU_REF_EPOCH)
     """
 
     REQ_PARAMS = ()
@@ -542,10 +545,13 @@ class gamma_rv(Marginalizer):
     def calc_vz_sigmas(self, epochs, tau_ref_epoch, param_arr):
         """
         Args:
-            param_arr (np.array of float)
+            epochs (np.array of float)
+            tau_ref_epoch (float)
+            param_arr (np.array of float): parameters in the same order as `self.REQ_PARAMS`
 
         Return:
             (np.array of float): vz samples
+            (tuple of float): instrument jitters in the order of `self.REQ_PARAMS`
         """
 
         match self.fit_basis:
@@ -574,15 +580,17 @@ class gamma_rv(Marginalizer):
 
         return vz, sigmas
 
-    def calc_cov_matrix_det(self, n_obs, Y, D, W, W_inv=None):
+    @staticmethod
+    def calc_cov_matrix_det(n_obs, Y, D, W, W_inv=None):
         """
         Calculate the MAP values of the marginalized parameters and the determinant of the
         covariance matrix describing their conditional posterior uncertainties
 
         Args:
-            Y (np.array of float): (2 * n_obs) array of observations (sep on top, PA-g on bottom)
-            D (np.array of float): (2 * n_obs) x 2 design matrix
-            W (np.array of float): 2n x 2n covariance matrix corresponding to observations Y
+            n_obs (int)
+            Y (np.array of float): (n_obs) array of observations
+            D (np.array of float): (n_obs) x (n_instruments) design matrix
+            W (np.array of float): (n_obs) x (n_obs) covariance matrix corresponding to observations Y
             W_inv (np.array of float): inverse of `W` if calculated previously (default: None)
 
         Returns:
