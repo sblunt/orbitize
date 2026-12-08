@@ -702,6 +702,86 @@ def test_OFTeI_gaia():
     n_tot = myResults.post.shape[0]
     assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
 
+def test_OFTeI_gaia_RV():
+    source_id = 1457486023639239296
+    ref_epoch_mjd = 57936.375  # J2017.5, MJD(TCB)
+
+    stellar_mass = 0.644  # Msun
+    stellar_mass_err = 0.024  # Msun, symmetric approximation
+
+    rv_path = os.path.join(orbitize.DATADIR, "gaia4_rv_stefansson2025.csv")
+    rv_data = read_input.read_file(rv_path)
+
+    rng = np.random.default_rng(42)
+
+    xml_path = os.path.join(orbitize.DATADIR, "GAIA_DR4_PRERELEASE_EPOCH_ASTROMETRY_RAW.xml")
+    ccd_data = read_input.from_dl2(xml_path, source_id)
+    data = read_input.combine_transits(ccd_data, rng=rng)
+
+    dr4 = gaia.DR4LogProb(
+        source_id,
+        data,
+        ref_epoch_mjd=ref_epoch_mjd,
+        jitter_prior=priors.LogUniformPrior(1e-4, 10.0),
+    )
+
+    mySystem = system.System(
+        1,
+        rv_data,
+        stellar_mass,
+        13.6,
+        mass_err=stellar_mass_err,
+        plx_err=1.0,
+        fit_secondary_mass=True,
+        gaia=dr4,
+        tau_ref_epoch=ref_epoch_mjd,
+        fitting_basis="OFTeIGaiaBasis",
+    )
+
+    pi = mySystem.param_idx
+
+    mySystem.sys_priors[pi["per1"]] = priors.LogUniformPrior(0.1, 10.0)
+    mySystem.sys_priors[pi["ecc1"]] = priors.UniformPrior(0.0, 0.95)
+    for instrument in mySystem.rv_instruments:
+        mySystem.sys_priors[pi[f"gamma_{instrument}"]] = priors.UniformPrior(-2.0, 2.0)
+        mySystem.sys_priors[pi[f"sigma_{instrument}"]] = priors.LogUniformPrior(1e-4, 0.1)
+
+    where_rv = rv_data["quant_type"] == "rv" # all
+    rv = np.array(rv_data["quant1"][where_rv])
+    rv_err = np.array(rv_data["quant1_err"][where_rv])
+    inst = np.array(rv_data["instrument"][where_rv])
+    epochs = np.array(rv_data["epoch"][where_rv])
+    myRVMarg = marginalizer.gamma_rv(epochs, rv, rv_err, inst, mySystem.basis, tau_ref_epoch=ref_epoch_mjd)
+    myGaiaMarg = marginalizer.OFTeI_DR4_gaia(dr4, ref_epoch_mjd)
+
+    num_temps = 5
+    num_walkers = 32
+    num_threads = 10
+    burn_steps = 20
+    num_steps = 50
+    thin = 1
+
+    # print(pi, myRVMarg.REQ_PARAMS, myGaiaMarg.REQ_PARAMS)
+
+    mySampler = sampler.MCMC(mySystem, num_temps, num_walkers, num_threads, marginalizers=[myGaiaMarg, myRVMarg])
+    mySampler.run_sampler(num_steps * num_walkers, burn_steps, thin)
+
+    myResults = mySampler.results
+
+    class TestSampler(sampler.Sampler):
+        def run_sampler(): ...
+
+    noMargSampler = TestSampler(mySystem, marginalizers=[])
+    true_l = []
+    for param in myResults.post:
+        l = noMargSampler._logl(param)[1]
+        true_l.append(l)
+    diff = np.abs(true_l - myResults.lnlike)
+    print((true_l - myResults.lnlike)[np.where(diff > 0.2)])
+    n_small_diff = np.sum(diff < 0.2)
+    n_tot = myResults.post.shape[0]
+    assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
+
 def test_Standard_RV():
     input_file = os.path.join(orbitize.DATADIR, "HD4747.csv")
     data_table = read_input.read_file(input_file)
@@ -759,4 +839,5 @@ def test_Standard_RV():
 if __name__ == "__main__":
     # test_MargConstNoInput()
     # test_OFTeI()
-    test_OFTeI_gaia()
+    # test_OFTeI_gaia()
+    test_OFTeI_gaia_RV()
