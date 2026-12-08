@@ -521,7 +521,7 @@ class gamma_rv(Marginalizer):
         if not fit_basis.rv:
             raise ValueError(f"{fit_basis.rv=} must be True for gamma_rv marginalizer")
         if isinstance(fit_basis, basis.OFTeIBasis):
-            self.REQ_PARAMS = ("sma1", "ecc1", "inc1", "aop1", "pan1", "tau1", "plx", "per1", "m0")
+            self.REQ_PARAMS = ("sma1", "ecc1", "inc1", "aop1", "pan1", "tau1", "plx", "per1", "mfrac1")
             self.fit_basis = "OFTeI"
         elif isinstance(fit_basis, basis.OFTeIGaiaBasis):
             self.REQ_PARAMS = ("ecc1", "inc1", "aop1", "tau1", "per1", "plx", "u", "v", "mfrac1")
@@ -556,9 +556,10 @@ class gamma_rv(Marginalizer):
 
         match self.fit_basis:
             case "OFTeI":
-                sma, ecc, inc, aop, pan, tau, plx, period_yr, m0, *sigmas = param_arr
+                sma, ecc, inc, aop, pan, tau, plx, period_yr, mfrac1, *sigmas = param_arr
                 mtot = (sma**3) / (period_yr**2)
-                m1 = mtot - m0
+                m1 = mtot * mfrac1
+                m0 = mtot - m1
             case "OFTeIGaia":
                 ecc, inc, aop, tau, period_yr, plx, u, v, mfrac1, *sigmas = param_arr
                 pan = np.atan(v / u)
@@ -568,8 +569,8 @@ class gamma_rv(Marginalizer):
                 sma_photo = u / np.cos(pan) / plx
                 sma = sma_photo / mfrac1
                 mtot = (sma**3) / (period_yr**2)
-                m0 = mtot * (1 - mfrac1)
-                m1 = mtot - m0
+                m1 = mtot * mfrac1
+                m0 = mtot - m1
             case "Standard":
                 sma, ecc, inc, aop, pan, tau, plx, m0, m1, *sigmas = param_arr
                 mtot = m0 + m1
