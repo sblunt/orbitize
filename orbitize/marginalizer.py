@@ -57,11 +57,12 @@ class Marginalizer(abc.ABC):
             -1/2 log|W| - 1/2 chi2_MAP
 
         Args:
-            y: 2*n_obs array of observations (sep on top, PA-g on bottom)
-            X: 2*n_obs x 2 design matrix
-            beta_hat: length 2 array of conditional MAP values of sma and pan (respectively)
-            W: 2n x 2n covariance matrix corresponding to observations y
-            W_inv: 2n x 2n inverse of the covariance matrix W, if calculated previously. (default: None)
+            y: array of observations
+            X: design matrix
+            beta_hat: conditional MAP values
+            W: covariance matrix corresponding to observations y
+            W_inv: inverse of the covariance matrix W, if calculated previously. (default: None)
+            W_absdet: absolute determinant of the covariance matrix W, if calculated previously (default: None)
             add_error_norm: if True, include the -1/2 log|W| term (needed if fitting for jitter
                 or want a result consistent with other methods). (default: True).
 
@@ -81,7 +82,6 @@ class Marginalizer(abc.ABC):
                 error_norm_term = -0.5 * np.log(W_absdet)
         else:
             error_norm_term = 0
-
         return -0.5 * chi2_map + error_norm_term
 
 
@@ -379,9 +379,9 @@ class OFTeI_DR4_gaia(Marginalizer):
         covariance matrix describing their conditional posterior uncertainties
 
         Args:
-            Y (np.array of float): (2 * n_obs) array of observations (sep on top, PA-g on bottom)
-            D (np.array of float): (2 * n_obs) x 2 design matrix
-            W (np.array of float): 2n x 2n covariance matrix corresponding to observations Y
+            Y (np.array of float): (n_obs) array of observations
+            D (np.array of float): (n_obs) x 7 design matrix
+            W (np.array of float): n x n covariance matrix corresponding to observations Y
             W_inv (np.array of float): inverse of `W` if calculated previously (default: None)
 
         Returns:
@@ -477,6 +477,188 @@ class OFTeI_DR4_gaia(Marginalizer):
 
         return logprob, loglike, samples, calculated_values
 
+class gamma_rv(Marginalizer):
+    """
+    OFTeI marginalizer for offset of radial velocity.
+
+    Currently only applicable to 1 companion.
+    REQ_PARAMS = orbital parameters and masses depending on basis + ["sigma_{instrument}" for instrument]
+    MARG_PARAMS = ["gamma_{instrument}" for instrument]
+
+    Args:
+        epochs (np.array of float): epochs of rv data of the primary
+        rv (np.array of float): Radial velocity data of the primary
+        rv_err (np.array of float): Radial velocity data errors
+        instruments (np.array of string): Instruments associated with each measurement, in the same order as `rv`
+        tau_ref_epoch (float): Tau Reference Epoch
+        fit_basis (orbitize.basis): The fitting basis, currently supports Standard, OFTeIBasis, and OFTeIGaiaBasis
+        tau_ref_epoch (float): Tau reference epoch (default: kepler.DEFAULT_TAU_REF_EPOCH)
+    """
+
+    REQ_PARAMS = ()
+    MARG_PARAMS = ()
+    QUANT_TYPES = ("rv",)
+    LNLIKE_TYPE = "chi2"
+
+    def __init__(
+        self,
+        epochs,
+        rv,
+        rv_err,
+        instruments,
+        fit_basis,
+        tau_ref_epoch=kepler.DEFAULT_TAU_REF_EPOCH,
+    ):
+        self.epochs = epochs
+        self.rv = rv
+        self.rv_err = rv_err
+        self.instruments = instruments
+        self.tau_ref_epoch = tau_ref_epoch
+        self.n_obs = len(epochs)
+
+        if fit_basis.num_secondary_bodies != 1:
+            raise ValueError(f"gamma_rv marginalizer expected one companion but received a basis with {fit_basis.num_secondary_bodies}")
+        if not fit_basis.rv:
+            raise ValueError(f"{fit_basis.rv=} must be True for gamma_rv marginalizer")
+        if isinstance(fit_basis, basis.OFTeIBasis):
+            self.REQ_PARAMS = ("sma1", "ecc1", "inc1", "aop1", "pan1", "tau1", "plx", "per1", "mfrac1")
+            self.fit_basis = "OFTeI"
+        elif isinstance(fit_basis, basis.OFTeIGaiaBasis):
+            self.REQ_PARAMS = ("ecc1", "inc1", "aop1", "tau1", "per1", "plx", "u", "v", "mfrac1")
+            self.fit_basis = "OFTeIGaia"
+        elif isinstance(fit_basis, basis.Standard):
+            self.REQ_PARAMS = ("sma1", "ecc1", "inc1", "aop1", "pan1", "tau1", "plx", "m0", "m1")
+            self.fit_basis = "Standard"
+        else:
+            raise TypeError(f"gamma_rv marginalizer does not support basis {type(fit_basis)}")
+
+        instrument_names = np.unique(np.array(instruments))
+        self.n_insts = len(instrument_names)
+        self.REQ_PARAMS = self.REQ_PARAMS + tuple([f"sigma_{instrument}" for instrument in instrument_names])
+        self.MARG_PARAMS = tuple([f"gamma_{instrument}" for instrument in instrument_names])
+        self.instrument_idx = {inst:i for i, inst in enumerate(instrument_names)}
+        # set up design matrix
+        self.D = np.zeros((self.n_obs, self.n_insts))
+        for i_obs in range(self.n_obs):
+            self.D[i_obs, self.instrument_idx[self.instruments[i_obs]]] = 1
+
+    def calc_vz_sigmas(self, epochs, tau_ref_epoch, param_arr):
+        """
+        Args:
+            epochs (np.array of float)
+            tau_ref_epoch (float)
+            param_arr (np.array of float): parameters in the same order as `self.REQ_PARAMS`
+
+        Return:
+            (np.array of float): vz samples
+            (tuple of float): instrument jitters in the order of `self.REQ_PARAMS`
+        """
+
+        match self.fit_basis:
+            case "OFTeI":
+                sma, ecc, inc, aop, pan, tau, plx, period_yr, mfrac1, *sigmas = param_arr
+                mtot = (sma**3) / (period_yr**2)
+                m1 = mtot * mfrac1
+                m0 = mtot - m1
+            case "OFTeIGaia":
+                ecc, inc, aop, tau, period_yr, plx, u, v, mfrac1, *sigmas = param_arr
+                pan = np.atan(v / u)
+                if u < 0:
+                    pan += np.pi
+                pan %= 2 * np.pi
+                sma_photo = u / np.cos(pan) / plx
+                sma = sma_photo / mfrac1
+                mtot = (sma**3) / (period_yr**2)
+                m1 = mtot * mfrac1
+                m0 = mtot - m1
+            case "Standard":
+                sma, ecc, inc, aop, pan, tau, plx, m0, m1, *sigmas = param_arr
+                mtot = m0 + m1
+
+        _, _, vz_comp, _ = kepler.calc_orbit(epochs, sma, ecc, inc, aop, pan, tau, plx, mtot, m0, tau_ref_epoch)
+
+        vz = - m1 / m0 * vz_comp
+
+        return vz, sigmas
+
+    @staticmethod
+    def calc_cov_matrix_det(n_obs, Y, D, W, W_inv=None):
+        """
+        Calculate the MAP values of the marginalized parameters and the determinant of the
+        covariance matrix describing their conditional posterior uncertainties
+
+        Args:
+            n_obs (int)
+            Y (np.array of float): (n_obs) array of observations
+            D (np.array of float): (n_obs) x (n_instruments) design matrix
+            W (np.array of float): (n_obs) x (n_obs) covariance matrix corresponding to observations Y
+            W_inv (np.array of float): inverse of `W` if calculated previously (default: None)
+
+        Returns:
+            np.array of float: MAP of Marginalized Parameters
+            float: log(abs(determinant of cov matrix))
+            np.array of float: Samples of the Marginalized Parameters
+            float: log(p(samples|data,params))
+        """
+
+        map_fit, cov_matrix, precision_matrix = solve_linear_eq(Y, D, W, W_inv)
+
+        # Sample linear params
+        sample = np.random.multivariate_normal(map_fit, cov_matrix)
+
+        _, logabsdet_covmatrix = np.linalg.slogdet(cov_matrix)
+        logabsdet_covmatrix += 2 * np.log(2 * np.pi)
+
+        res = sample - map_fit
+
+        log_conditional_prob = (
+            -0.5 * res.T @ precision_matrix @ res - 0.5 * logabsdet_covmatrix
+        )
+
+        log_conditional_prob -= (n_obs / 2) * np.log(
+            2 * np.pi
+        )
+
+        return map_fit, logabsdet_covmatrix, sample, log_conditional_prob
+
+    def apply(self, param_arr, calculated_values):
+        shape = param_arr.shape
+        if len(shape) > 1:
+            raise IndexError("Only support 1 orbit at a time")
+        vz_samples, sigmas = self.calc_vz_sigmas(
+            self.epochs,
+            self.tau_ref_epoch,
+            param_arr
+        )
+
+        jitter = np.array([sigmas[self.instrument_idx[inst]] for inst in self.instruments])
+        var = self.rv_err**2 + jitter**2
+        W = np.diag(var)
+        W_inv = np.diag(1 / var)
+        Y = self.rv - vz_samples
+        D = self.D
+        W_det = np.prod(var)
+
+        try:
+            map_fit, logabsdet_covmatrix, samples, log_conditional_prob = (
+                self.calc_cov_matrix_det(self.n_obs, Y, D, W, W_inv)
+            )
+        except np.linalg.LinAlgError as e:
+            warnings.warn(
+                f"Encountered LinAlgError in marginalizatoin {e.args[0]}, assuming prob=0"
+            )
+            return -np.inf, -np.inf, None, calculated_values
+
+        chi2lnlike = self.lnlike(Y, D, map_fit, W, W_inv, W_det, add_error_norm=True)
+        
+        logprob = chi2lnlike + 0.5 * logabsdet_covmatrix
+
+        loglike = logprob + log_conditional_prob
+
+        if not np.isfinite(logprob):
+            return -np.inf, -np.inf, samples, calculated_values
+
+        return logprob, loglike, samples, calculated_values
 
 def solve_linear_eq(Y, A, C, C_inv=None):
     """
@@ -500,7 +682,6 @@ def solve_linear_eq(Y, A, C, C_inv=None):
     cov_matrix = np.linalg.inv(prec_matrix)  # variance on diag, covar on off-diag
     best_fit = cov_matrix @ (A.T @ C_inv @ Y)
     return best_fit, cov_matrix, prec_matrix
-
 
 def compatible_params(marginalizers, input_params, data_quants):
     # TODO: Multibody, quant_type

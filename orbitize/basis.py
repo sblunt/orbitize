@@ -718,8 +718,6 @@ class OFTeIBasis(Basis):
             rv_instruments,
             gaia_dr4,
         )
-        if fit_secondary_mass:
-            raise ValueError("Secondary mass not supported yet for OFTeI basis")
         if not num_secondary_bodies == 1:
             raise ValueError("Multiplanet not supported yet")
         if gaia_dr4 is not None:
@@ -770,36 +768,41 @@ class OFTeIBasis(Basis):
         if self.hipparcos_IAD is not None:
             self.set_hip_iad_priors(basis_priors, basis_labels)
 
-        # add Gaia DR4 priors if necessary
-        elif self.gaia_dr4 is not None:
-            self.set_gaia_dr4_priors(basis_priors, basis_labels)
-        # Add Gaia DR4 jitter prior if fitted
-        if self.gaia_dr4 is not None and self.gaia_dr4.fit_jitter:
-            basis_priors.append(self.gaia_dr4.jitter_prior)
-            basis_labels.append("dr4_jitter")
         # Add rv priors
         if self.rv and self.fit_secondary_mass:
             self.set_rv_priors(basis_priors, basis_labels)
 
-        # Add mass priors TODO: Implicit mass prior
-        # self.set_default_mass_priors(basis_priors, basis_labels)
+        if self.fit_secondary_mass:
+            basis_priors.append(priors.LogUniformPrior(1e-6, 1.0))
+            basis_labels.append("mfrac1")
 
         # Define param label dictionary in current basis & standard basis
         self.param_idx = dict(zip(basis_labels, np.arange(len(basis_labels))))
         self.standard_basis_idx = dict(zip(basis_labels, np.arange(len(basis_labels))))
 
-        self.standard_basis_idx["mtot"] = self.standard_basis_idx.pop("per1")
+        if self.fit_secondary_mass:
+            self.standard_basis_idx["m0"] = self.standard_basis_idx.pop("per1")
+            self.standard_basis_idx["m1"] = self.standard_basis_idx.pop("mfrac1")
+        else:
+            self.standard_basis_idx["mtot"] = self.standard_basis_idx.pop("per1")
 
         return basis_priors, basis_labels
 
     def to_standard_basis(self, param_arr):
-        # everything is the same except per goes to mtot
+        # everything is the same except per (and mfrac) goes to mass
         sma = param_arr[self.param_idx["sma1"]]
         per = param_arr[self.param_idx["per1"]]
 
         mtot = (sma**3) / (per**2)
 
-        param_arr[self.standard_basis_idx["mtot"]] = mtot
+        if self.fit_secondary_mass:
+            mfrac1 = param_arr[self.param_idx["mfrac1"]]
+            m1 = mtot * mfrac1
+            m0 = mtot - m1
+            param_arr[self.standard_basis_idx["m0"]] = m0
+            param_arr[self.standard_basis_idx["m1"]] = m1
+        else:
+            param_arr[self.standard_basis_idx["mtot"]] = mtot
 
         return param_arr
 
@@ -927,6 +930,18 @@ class OFTeIGaiaBasis(Basis):
         mtot = (sma**3) / (per**2)
         m1 = mtot * mfrac1
         m0 = mtot - m1
+
+        # # sma_photo = m1 / (m0 + m1) * sma
+        # # sma_photo = (mtot - m0) / mtot * sma
+        # # sma_photo = (sma - m0 * per**2 / sma**2)
+        # b = sma_photo
+        # c = (per**2) * m0
+        # # sma**3 - b * sma**2 - c = 0
+        # d = np.cbrt((3*np.sqrt(3*(4*(b**3)*c+27*(c**2)))+2*(b**3)+27*c)/2)
+        # sma = (d+(b**2)/d+b)/3
+        # # TODO: bright companion
+        # mtot = (sma**3) / (per**2)
+        # m1 = mtot - m0
 
         param_arr[self.standard_basis_idx["m0"]] = m0
         param_arr[self.standard_basis_idx["m1"]] = m1
