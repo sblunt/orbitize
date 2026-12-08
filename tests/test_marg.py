@@ -241,7 +241,6 @@ def test_OFTeI():
     mySampler.run_sampler(5000, 20, output_filename=output_file, periodic_save_freq=2)
     assert not mySampler.force_valid_marg
     assert len(mySystem.reweight_priors) == 1
-    myResults = mySampler.results
 
     verify_lnlike(mySampler)
 
@@ -321,7 +320,6 @@ def test_OFTeI_RV():
         marginalizers=[marg1, marg2],
     )
     mySampler.run_sampler(4000, 10, output_filename=output_file, periodic_save_freq=2)
-    myResults = mySampler.results
     assert len(mySystem.reweight_priors) == 1
     assert len(mySampler.non_marg_quants) == 0
 
@@ -755,8 +753,6 @@ def test_OFTeI_gaia_RV():
     mySampler = sampler.MCMC(mySystem, num_temps, num_walkers, num_threads, marginalizers=[myGaiaMarg, myRVMarg])
     mySampler.run_sampler(num_steps * num_walkers, burn_steps, thin)
 
-    myResults = mySampler.results
-
     verify_lnlike(mySampler)
 
 def test_Standard_RV():
@@ -796,7 +792,6 @@ def test_Standard_RV():
     assert myMarg.REQ_PARAMS == ("sma1", "ecc1", "inc1", "aop1", "pan1", "tau1", "plx", "m0", "m1", "sigma_defrv")
     assert myMarg.MARG_PARAMS == ("gamma_defrv",)
     mySampler.run_sampler(5000, 20)
-    myResults = mySampler.results
 
     verify_lnlike(mySampler)
 
