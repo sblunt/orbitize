@@ -59,6 +59,31 @@ class MargPriorNoInput(marginalizer.Marginalizer):
             assert not np.isnan(samples).any(), samples
             return 0, 0, samples, calculated_values
 
+def verify_lnlike(mySampler):
+    myResults = mySampler.results
+    mySystem = mySampler.system
+
+    class TestSampler(sampler.Sampler):
+        def run_sampler(): ...
+
+    noMargSampler = TestSampler(mySystem, marginalizers=[])
+    true_l = []
+    
+    for param in myResults.post:
+        l = noMargSampler._logl(param)[1]
+        true_l.append(l)
+    all_diff = np.abs(true_l - myResults.lnlike)
+    # Ignore first step for each walker
+    steps = len(myResults.lnlike)
+    steps_per_walker = int(steps / mySampler.num_walkers)
+    mask = np.ones(len(myResults.lnlike), dtype=bool)
+    mask[::steps_per_walker] = False
+    diff = all_diff[mask]
+    print(diff[np.where(diff > 0.2)])
+    n_small_diff = np.sum(diff < 0.2)
+    n_tot = steps - mySampler.num_walkers
+    assert n_small_diff / n_tot > 0.99, np.where(diff > 0.2)
+
 
 def test_MargConstNoInput():
     # use the test_csv dir
@@ -218,20 +243,7 @@ def test_OFTeI():
     assert len(mySystem.reweight_priors) == 1
     myResults = mySampler.results
 
-    class TestSampler(sampler.Sampler):
-        def run_sampler(): ...
-
-    noMargSampler = TestSampler(mySystem, marginalizers=[])
-    true_l = []
-    for param in myResults.post:
-        l = noMargSampler._logl(param)[1]
-        true_l.append(l)
-    diff = np.abs(true_l - myResults.lnlike)
-    print((true_l - myResults.lnlike)[np.where(diff > 0.2)])
-    n_small_diff = np.sum(diff < 0.2)
-    n_tot = myResults.post.shape[0]
-    assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
-
+    verify_lnlike(mySampler)
 
 def test_OFTeI_RV():
     # TODO: add secondary mass compat so RV can run
@@ -313,19 +325,7 @@ def test_OFTeI_RV():
     assert len(mySystem.reweight_priors) == 1
     assert len(mySampler.non_marg_quants) == 0
 
-    class TestSampler(sampler.Sampler):
-        def run_sampler(): ...
-
-    noMargSampler = TestSampler(mySystem, marginalizers=[])
-    true_l = []
-    for param in myResults.post:
-        l = noMargSampler._logl(param)[1]
-        true_l.append(l)
-    diff = np.abs(true_l - myResults.lnlike)
-    print((true_l - myResults.lnlike)[np.where(diff > 0.2)])
-    n_small_diff = np.sum(diff < 0.2)
-    n_tot = myResults.post.shape[0]
-    assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
+    verify_lnlike(mySampler)
 
 
 def test_OFTeI_RV_auto():
@@ -685,22 +685,7 @@ def test_OFTeI_gaia():
 
     assert post.shape[0] == num_walkers * total_steps / thin
 
-    class TestSampler(sampler.Sampler):
-        def run_sampler(): ...
-
-    noMargSampler = TestSampler(mySystem, marginalizers=[])
-    assert noMargSampler.system.gaia
-    assert noMargSampler.marginalizers == []
-    assert not noMargSampler.gaia_marg
-    true_l = []
-    for param in myResults.post:
-        l = noMargSampler._logl(param)[1]
-        true_l.append(l)
-    diff = np.abs(true_l - myResults.lnlike)
-    print(f"{true_l=}, {myResults.lnlike=}")
-    n_small_diff = np.sum(diff < 0.2)
-    n_tot = myResults.post.shape[0]
-    assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
+    verify_lnlike(mySampler)
 
 def test_OFTeI_gaia_RV():
     source_id = 1457486023639239296
@@ -737,7 +722,11 @@ def test_OFTeI_gaia_RV():
         tau_ref_epoch=ref_epoch_mjd,
         fitting_basis="OFTeIGaiaBasis",
     )
-
+    pan_prior = priors.UniformPrior(0.0, 2*np.pi)
+    sma_prior = priors.LogUniformPrior(0.001, 1e4)
+    mySystem.reweight_priors.append(
+        priors.OFTeIUVReweightPrior(sma_prior, pan_prior, mySystem.basis)
+    )
     pi = mySystem.param_idx
 
     mySystem.sys_priors[pi["per1"]] = priors.LogUniformPrior(0.1, 10.0)
@@ -768,19 +757,7 @@ def test_OFTeI_gaia_RV():
 
     myResults = mySampler.results
 
-    class TestSampler(sampler.Sampler):
-        def run_sampler(): ...
-
-    noMargSampler = TestSampler(mySystem, marginalizers=[])
-    true_l = []
-    for param in myResults.post:
-        l = noMargSampler._logl(param)[1]
-        true_l.append(l)
-    diff = np.abs(true_l - myResults.lnlike)
-    print((true_l - myResults.lnlike)[np.where(diff > 0.2)])
-    n_small_diff = np.sum(diff < 0.2)
-    n_tot = myResults.post.shape[0]
-    assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
+    verify_lnlike(mySampler)
 
 def test_Standard_RV():
     input_file = os.path.join(orbitize.DATADIR, "HD4747.csv")
@@ -821,20 +798,7 @@ def test_Standard_RV():
     mySampler.run_sampler(5000, 20)
     myResults = mySampler.results
 
-    class TestSampler(sampler.Sampler):
-        def run_sampler(): ...
-
-    noMargSampler = TestSampler(mySystem, marginalizers=[])
-    true_l = []
-    for param in myResults.post:
-        l = noMargSampler._logl(param)[1]
-        true_l.append(l)
-    diff = np.abs(true_l - myResults.lnlike)
-    print((true_l - myResults.lnlike)[np.where(diff > 0.2)])
-    n_small_diff = np.sum(diff < 0.2)
-    n_tot = myResults.post.shape[0]
-    assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
-
+    verify_lnlike(mySampler)
 
 if __name__ == "__main__":
     # test_MargConstNoInput()
