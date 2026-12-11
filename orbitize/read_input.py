@@ -2,15 +2,12 @@
 Module to read user input from files and create standardized input for orbitize
 """
 
-from importlib import import_module
-
 import numpy as np
 from astropy import units as u
-from astropy.coordinates import SkyCoord, name_resolve
 from astropy.io.ascii import read, write
 from astropy.io.votable import parse_single_table
 from astropy.io.votable.tree import TableElement
-from astropy.table import Table, vstack
+from astropy.table import Table
 
 VALID_ATTRS = [
     "raoff",
@@ -497,88 +494,6 @@ def from_ohp_file(filename):
     output_table.meta.update(time_format="mjd", time_scale="tcb")
     output_table.meta.setdefault("input_format", "ohp")
     return output_table
-
-
-def download_gaia_dr4(target, *, radius=30 * u.arcsec, agis_only=True):
-    """Download Gaia DR4 epoch astrometry for a star name or source ID.
-
-    Names are resolved through Astropy's Sesame resolver, with SIMBAD, NED,
-    and VizieR fallbacks. Catalogue positions are propagated to J2000 using
-    their proper motions; exactly one source must match within one arcsecond.
-    Supply a DR4 source ID directly when the name match is ambiguous.
-
-    Args:
-        target (str or int): Star name or Gaia DR4 source ID.
-        radius (astropy.units.Quantity): Catalogue search radius around the
-            resolved position. Default 30 arcsec; increase for large motions.
-        agis_only (bool): Keep only CCD measurements used by AGIS. Default True.
-
-    Returns:
-        astropy.table.Table: CCD measurements ready for ``gaia.DR4LogProb``,
-        with barycentric MJD(TCB) epochs, positions/errors in mas and scan
-        angles in radians. The resolved ID is in ``meta['source_id']``.
-        Transit averaging is left to :func:`combine_transits`.
-
-    Notes:
-        Requires the public DR4 archive. The native epoch table must have the
-        schema supported by :func:`from_dl2`, including source-level XML
-        parameters in the public DR4 files.
-    """
-    archive = import_module("astroquery.gaia").Gaia
-    target = str(target).strip()
-    if target.isdecimal():
-        source_id = int(target)
-    else:
-        with name_resolve.sesame_database.set("all"):
-            position = SkyCoord.from_name(target)
-        candidates = archive.launch_job_async(
-            f"SELECT source_id, ra, dec, pmra, pmdec, ref_epoch "
-            f"FROM gaiadr4.gaia_source WHERE 1=CONTAINS("
-            f"POINT('ICRS', ra, dec), CIRCLE('ICRS', "
-            f"{position.ra.deg}, {position.dec.deg}, {radius.to_value(u.deg)}))"
-        ).get_results()
-        dt = np.asarray(candidates["ref_epoch"]) - 2000.0
-        dec = np.asarray(candidates["dec"])
-        ra_j2000 = np.asarray(candidates["ra"]) - (
-            np.ma.filled(candidates["pmra"], 0.0)
-            * dt
-            / (3_600_000 * np.cos(np.deg2rad(dec)))
-        )
-        dec_j2000 = dec - np.ma.filled(candidates["pmdec"], 0.0) * dt / 3_600_000
-        separations = position.separation(SkyCoord(ra_j2000, dec_j2000, unit="deg"))
-        matches = candidates[separations < 1 * u.arcsec]
-        if len(matches) != 1:
-            raise ValueError(
-                f"Found {len(matches)} Gaia DR4 matches for {target!r}. "
-                "Supply the source_id directly or adjust radius."
-            )
-        source_id = int(matches["source_id"][0])
-
-    products = archive.load_data(
-        ids=[source_id],
-        data_release="Gaia DR4",
-        retrieval_type="EPOCH_ASTROMETRY",
-        data_structure="DATAMODEL_STANDARD",
-        format="votable",
-        avoid_datatype_check=True,
-    )
-    tables = []
-    for product in products.values():
-        for table in [product] if isinstance(product, Table) else product:
-            columns = (
-                table.colnames
-                if isinstance(table, Table)
-                else [field.name for field in table.fields]
-            )
-            if "obs_time_tcb" in columns:
-                tables.append(from_dl2(table, source_id, agis_only))
-    if not tables:
-        raise ValueError(f"No supported epoch astrometry returned for {source_id}.")
-    data = from_ohp_file(vstack(tables, metadata_conflicts="silent"))
-    data.meta.update(
-        source_id=source_id, data_release="Gaia DR4", input_format="gaia_datalink"
-    )
-    return data
 
 
 def from_dl2(filename, source_id, agis_only=True):
