@@ -5,6 +5,8 @@ Module to read user input from files and create standardized input for orbitize
 import numpy as np
 from astropy import units as u
 from astropy.io.ascii import read, write
+from astropy.io.votable import parse_single_table
+from astropy.io.votable.tree import TableElement
 from astropy.table import Table
 
 VALID_ATTRS = [
@@ -495,9 +497,11 @@ def from_ohp_file(filename):
 
 
 def from_dl2(filename, source_id, agis_only=True):
-    """Read native EAS prerelease XML (2026-06-26) for one star.
+    """Read native Gaia DR4 or EAS prerelease XML for one star.
 
-    Specify the star's integer Gaia ``source_id``.
+    Supply an XML filename, file-like object, VOTable TableElement, or
+    Astropy table, and the star's integer Gaia ``source_id``. Source-level
+    XML parameters ``source_id``, ``ra0``, and ``dec0`` become columns.
     Returns one row per CCD, keeping AGIS-used measurements by default.
     No additional validity filtering or transit averaging.
 
@@ -507,8 +511,37 @@ def from_dl2(filename, source_id, agis_only=True):
     Source/transit IDs, CCD index (0=SM, 1..9=AF), AGIS flag, field of view,
     and the position reference ``ra0, dec0`` are retained; other fields are not.
     """
-    data = Table.read(filename, format="votable")
+    if isinstance(filename, Table):
+        data = filename.copy()
+    else:
+        table = (
+            filename
+            if isinstance(filename, TableElement)
+            else parse_single_table(filename)
+        )
+        data = table.to_table(use_names_over_ids=True)
+        for param in table.params:
+            if param.name == "source_id":
+                data.meta["input_format"] = "gaia_datalink"
+            if (
+                param.name in ("source_id", "ra0", "dec0")
+                and param.name not in data.colnames
+            ):
+                data[param.name] = np.full(len(data), param.value)
+                data[param.name].unit = param.unit
     data = data[data["source_id"] == source_id]
+    if len(data) == 0:
+        raise ValueError(f"No epoch astrometry found for source_id={source_id}.")
+    for name, unit in {
+        "obs_time_tcb": u.ns,
+        "obs_time_bary_corr": u.ns,
+        "scan_pos_angle": u.deg,
+        "centroid_pos_al": u.mas,
+        "centroid_pos_error_al": u.mas,
+        "ipd_error_al": u.mas,
+    }.items():
+        if data[name].unit is not None and data[name].unit != unit:
+            raise ValueError(f"Native EAS column '{name}' must use units of {unit}.")
 
     # Unpack each CCD into a row; repeat the shared transit information.
     sizes = [np.size(value) for value in data["obs_time_tcb"]]
@@ -569,7 +602,7 @@ def from_dl2(filename, source_id, agis_only=True):
     output_table.meta.update(
         time_format="mjd",
         time_scale="tcb",
-        input_format="eas_prerelease",
+        input_format=data.meta.get("input_format", "eas_prerelease"),
     )
     return output_table
 
@@ -671,10 +704,9 @@ def combine_transits(data, method=bootstrap_transit, **kwargs):
     ):
         output[name].unit = data[name].unit
 
-    if "parallax_factor_ac" in grouped.colnames:
-        output["parallax_factor_ac"] = grouped["parallax_factor_ac"][
-            grouped.groups.indices[:-1]
-        ]
+    for name in ("parallax_factor_ac", "ra0", "dec0"):
+        if name in grouped.colnames:
+            output[name] = grouped[name][grouped.groups.indices[:-1]]
 
     output.meta.update(data.meta, observation_level="transit")
     return output
