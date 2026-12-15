@@ -328,7 +328,11 @@ class Sampler(abc.ABC):
 
             (raoff_model_hip_epoch, deoff_model_hip_epoch, _, _) = (
                 self.system.compute_all_orbits(
-                    params, epochs=Time([1991.25], format="decimalyear").mjd
+                    params,
+                    epochs=Time(
+                        [self.system.hipparcos_IAD.alphadec0_epoch],
+                        format="jyear",
+                    ).mjd,
                 )
             )
 
@@ -1624,9 +1628,9 @@ class MCMC(Sampler):
             for i, x in enumerate(all_positions.T):
                 # Any issues with this parameter?
                 lnprob = self.priors[i].compute_lnprob(np.array(x))
-                supported = np.isfinite(lnprob).all() == True
+                supported = np.isfinite(lnprob).all()
 
-                if supported == False:
+                if not supported:
                     # Problem detected. Take note and continue the loop - we want to catch all the problem parameters.
                     bad_parameters.append(str(i))
 
