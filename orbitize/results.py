@@ -1,4 +1,6 @@
+import json
 import os
+import warnings
 
 import h5py
 import numpy as np
@@ -8,6 +10,7 @@ import orbitize.basis
 import orbitize.gaia
 import orbitize.hipparcos
 import orbitize.plot
+import orbitize.priors
 import orbitize.system
 from orbitize import DATADIR
 
@@ -57,7 +60,6 @@ class Results:
         weighted_lnlike=None,
         lnweight=None,
     ):
-
         self.system = system
         self.sampler_name = sampler_name
         self.post = post
@@ -334,7 +336,7 @@ class Results:
                 try:
                     f.writelines(np.array(iad_data))
                 except TypeError:
-                    f.writelines(l.decode("UTF-8") for l in np.array(iad_data))
+                    f.writelines(line.decode("UTF-8") for line in np.array(iad_data))
 
             hip_num = str(hf.attrs["hip_num"])
             alphadec0_epoch = float(hf.attrs["alphadec0_epoch"])
@@ -409,7 +411,6 @@ class Results:
             dr4_table.convert_bytestring_to_unicode()
             dr4_table.meta.update(
                 time_format=hf.attrs["dr4_time_format"],
-                time_scale=hf.attrs["dr4_time_scale"],
             )
             gaia = orbitize.gaia.DR4LogProb(
                 int(hf.attrs["gaia_num"]),
@@ -426,6 +427,13 @@ class Results:
             # if key does not exist, then it was fit in the standard basis
             fitting_basis = "Standard"
 
+        # acceleration fit settings; files saved without them are not
+        # acceleration fits
+        acceleration_only = bool(hf.attrs.get("acceleration_only", False))
+        acceleration_and_keplerian_fit = bool(
+            hf.attrs.get("acceleration_and_keplerian_fit", False)
+        )
+
         self.system = orbitize.system.System(
             num_secondary_bodies,
             data_table,
@@ -440,7 +448,13 @@ class Results:
             gaia,
             fitting_basis,
             use_rebound,
+            acceleration_only=acceleration_only,
+            acceleration_and_keplerian_fit=acceleration_and_keplerian_fit,
         )
+
+        # restore the saved priors (files from older versions don't have them)
+        if "sys_priors" in hf.attrs:
+            self._restore_priors(json.loads(hf.attrs["sys_priors"]))
 
         self.tau_ref_epoch = self.system.tau_ref_epoch
         self.labels = self.system.labels
@@ -518,6 +532,35 @@ class Results:
                     f"Unable to load file {filename} to Results object. append is set to False but object is not empty"
                 )
 
+    def _restore_priors(self, saved_priors):
+        """
+        Put the priors saved by ``System.save`` back into the rebuilt System,
+        so a reloaded fit can be sampled again with the same priors. Priors
+        that couldn't be saved (e.g. KDE priors) keep the defaults that the
+        System was rebuilt with, and a warning lists them.
+
+        Args:
+            saved_priors (dict): parameter label -> output of
+                ``orbitize.priors.prior_to_dict``.
+        """
+        not_restored = []
+        for label, description in saved_priors.items():
+            if label not in self.system.labels:
+                not_restored.append(label)
+                continue
+            prior = orbitize.priors.prior_from_dict(description)
+            if prior is None:
+                not_restored.append(f"{label} ({description['class']})")
+                continue
+            self.system.sys_priors[self.system.labels.index(label)] = prior
+
+        if not_restored:
+            warnings.warn(
+                "These priors couldn't be restored from the file and use the "
+                f"defaults instead: {', '.join(not_restored)}. Set them again "
+                "in results.system.sys_priors before sampling."
+            )
+
     def print_results(self):
         """
         Prints median and 68% credible intervals alongside fitting labels
@@ -541,6 +584,9 @@ class Results:
             "pm_dec": "mas/yr",
             "alpha0": "mas",
             "delta0": "mas",
+            "acc_ra": "mas/yr^2",
+            "acc_dec": "mas/yr^2",
+            "dr4_jitter": "mas",
             "per": "yr",
             "K": "km/s",
             "x": "au",
@@ -558,17 +604,22 @@ class Results:
         self.results_str += "\nparam: med [68% CI]\n"
         self.results_str += "-------------------\n"
 
-        for l in self.system.labels:
-            idx = self.system.param_idx[l]
-            if l[-1].isdigit():
-                lookup_label = l[:-1]
+        for label in self.system.labels:
+            idx = self.system.param_idx[label]
+            # look up the unit by the full label (e.g. "alpha0"), then without
+            # the body number (e.g. "sma1" -> "sma"), then by prefix (e.g.
+            # "gamma_defrv" -> "gam"); unknown labels get no unit
+            for lookup_label in (label, label.rstrip("0123456789"), label[:3]):
+                if lookup_label in unit_dict:
+                    break
             else:
-                lookup_label = l
+                lookup_label = None
+            unit = unit_dict.get(lookup_label, "")
             if lookup_label in ["inc", "aop", "pan"]:
                 conversion = convert_deg
             else:
                 conversion = 1.0
-            self.results_str += f"{l}: {np.median(self.post[:, idx] * conversion):.3f} [{np.quantile(self.post[:, idx] * conversion, 0.16):.3f} - {np.quantile(self.post[:, idx] * conversion, 0.84):.3f}] {unit_dict[lookup_label]}\n"
+            self.results_str += f"{label}: {np.median(self.post[:, idx] * conversion):.3f} [{np.quantile(self.post[:, idx] * conversion, 0.16):.3f} - {np.quantile(self.post[:, idx] * conversion, 0.84):.3f}] {unit}\n"
 
         self.results_str += "-------------------\n"
         print(self.results_str)
