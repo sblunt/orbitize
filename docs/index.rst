@@ -50,6 +50,14 @@ User Guide:
 Changelog:
 ++++++++++
 
+**4.1.0 (TBD)**
+
+- option for acceleration-only fits and acceleration + Keplerian joint fits in DR4 data (@rt538-del)
+
+**4.0.1 (2026-12-11)**
+
+- bugfix for reading in Gaia DR4 data (@clarissardoo)
+
 **4.0.0 (2026-11-19)**
 
 - fixed a bug with the output units of RV fits when using the nbody backend (@eshelDror)

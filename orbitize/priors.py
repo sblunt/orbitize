@@ -749,7 +749,6 @@ class ObsPrior(Prior):
         return samples
 
     def compute_lnprob(self, element_array):
-
         if self.param_num == 0:
             self.correlated_input_samples = element_array
 
@@ -870,7 +869,6 @@ class OFTeIMassPrior(Prior):
         return sma_samples**3 / per_samples**2
 
     def compute_lnprob(self, element_array):
-
         element_array = np.asarray(element_array, dtype=float)
 
         z = np.log(element_array) - self.offset
@@ -948,6 +946,66 @@ def all_lnpriors(params, priors):
         logp = logp + prior.compute_lnprob(param)
 
     return logp.item()
+
+
+# prior classes that can be saved to a file, and the constructor arguments
+# that fully define them
+_SAVEABLE_PRIORS = {
+    "GaussianPrior": ("mu", "sigma", "no_negatives"),
+    "UniformPrior": ("minval", "maxval"),
+    "LogUniformPrior": ("minval", "maxval"),
+    "SinPrior": (),
+    "LinearPrior": ("m", "b"),
+}
+
+
+def prior_to_dict(prior):
+    """
+    Describe a prior as a dictionary of plain numbers, so it can be saved to a
+    file and rebuilt with ``prior_from_dict``.
+
+    Args:
+        prior (orbitize.priors.Prior or float): a prior, or a fixed value.
+
+    Returns:
+        dict: ``{"type": "fixed", "value": ...}`` for a fixed value,
+        ``{"type": <class name>, <argument>: ...}`` for a prior that can be
+        saved (``GaussianPrior``, ``UniformPrior``, ``LogUniformPrior``,
+        ``SinPrior``, ``LinearPrior``), and ``{"type": None, "class": <class
+        name>}`` for any other prior, which can't be rebuilt from numbers.
+    """
+    if not isinstance(prior, Prior):
+        return {"type": "fixed", "value": float(prior)}
+
+    name = type(prior).__name__
+    if name not in _SAVEABLE_PRIORS:
+        return {"type": None, "class": name}
+
+    description = {"type": name}
+    for arg in _SAVEABLE_PRIORS[name]:
+        value = getattr(prior, arg)
+        description[arg] = bool(value) if isinstance(value, bool) else float(value)
+    return description
+
+
+def prior_from_dict(description):
+    """
+    Rebuild a prior described by ``prior_to_dict``.
+
+    Args:
+        description (dict): output of ``prior_to_dict``.
+
+    Returns:
+        orbitize.priors.Prior, float or None: the prior, the fixed value, or
+        None if the prior couldn't be saved.
+    """
+    name = description["type"]
+    if name is None:
+        return None
+    if name == "fixed":
+        return description["value"]
+    args = {arg: description[arg] for arg in _SAVEABLE_PRIORS[name]}
+    return globals()[name](**args)
 
 
 if __name__ == "__main__":
