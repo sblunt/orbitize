@@ -57,6 +57,7 @@ Changelog:
 **4.0.1 (2026-12-11)**
 
 - bugfix for reading in Gaia DR4 data (@clarissardoo)
+- add informative error message when MCMC likelihood is called on multiple sets of parameters (@eshelDror)
 
 **4.0.0 (2026-11-19)**
 
