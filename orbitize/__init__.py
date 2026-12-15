@@ -1,7 +1,7 @@
 import importlib.util
 import os
 
-__version__ = "4.0.0"
+__version__ = "4.0.1"
 
 # set Python env variable to keep track of example data dir
 orbitize_dir = os.path.dirname(__file__)
