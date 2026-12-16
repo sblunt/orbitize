@@ -50,14 +50,15 @@ User Guide:
 Changelog:
 ++++++++++
 
-**4.1.0 (TBD)**
+**4.1.0 (2026-12-15)**
 
 - option for acceleration-only fits and acceleration + Keplerian joint fits in DR4 data (@rt538-del)
+- add informative error message when MCMC likelihood is called on multiple sets of parameters (@eshelDror)
+- add informative error for unphysical correlations of -1 or 1 in ra/dec inputs (@eshelDror)
 
 **4.0.1 (2026-12-11)**
 
 - bugfix for reading in Gaia DR4 data (@clarissardoo)
-- add informative error message when MCMC likelihood is called on multiple sets of parameters (@eshelDror)
 
 **4.0.0 (2026-11-19)**
 
