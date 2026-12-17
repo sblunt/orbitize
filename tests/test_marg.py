@@ -59,6 +59,31 @@ class MargPriorNoInput(marginalizer.Marginalizer):
             assert not np.isnan(samples).any(), samples
             return 0, 0, samples, calculated_values
 
+def verify_lnlike(mySampler):
+    myResults = mySampler.results
+    mySystem = mySampler.system
+
+    class TestSampler(sampler.Sampler):
+        def run_sampler(): ...
+
+    noMargSampler = TestSampler(mySystem, marginalizers=[])
+    true_l = []
+    
+    for param in myResults.post:
+        l = noMargSampler._logl(param)[1]
+        true_l.append(l)
+    all_diff = np.abs(true_l - myResults.lnlike)
+    # Ignore first step for each walker
+    steps = len(myResults.lnlike)
+    steps_per_walker = int(steps / mySampler.num_walkers)
+    mask = np.ones(len(myResults.lnlike), dtype=bool)
+    mask[::steps_per_walker] = False
+    diff = all_diff[mask]
+    print(diff[np.where(diff > 0.2)])
+    n_small_diff = np.sum(diff < 0.2)
+    n_tot = steps - mySampler.num_walkers
+    assert n_small_diff / n_tot > 0.99, np.where(diff > 0.2)
+
 
 def test_MargConstNoInput():
     # use the test_csv dir
@@ -216,22 +241,8 @@ def test_OFTeI():
     mySampler.run_sampler(5000, 20, output_filename=output_file, periodic_save_freq=2)
     assert not mySampler.force_valid_marg
     assert len(mySystem.reweight_priors) == 1
-    myResults = mySampler.results
 
-    class TestSampler(sampler.Sampler):
-        def run_sampler(): ...
-
-    noMargSampler = TestSampler(mySystem, marginalizers=[])
-    true_l = []
-    for param in myResults.post:
-        l = noMargSampler._logl(param)[1]
-        true_l.append(l)
-    diff = np.abs(true_l - myResults.lnlike)
-    print((true_l - myResults.lnlike)[np.where(diff > 0.2)])
-    n_small_diff = np.sum(diff < 0.2)
-    n_tot = myResults.post.shape[0]
-    assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
-
+    verify_lnlike(mySampler)
 
 def test_OFTeI_RV():
     # TODO: add secondary mass compat so RV can run
@@ -250,9 +261,11 @@ def test_OFTeI_RV():
         data_table,
         mtot,
         plx,
-        plx_err=plx_err,
+        mass_err,
+        plx_err,
         tau_ref_epoch=tau_ref_epoch,
         fitting_basis="OFTeIBasis",
+        fit_secondary_mass=True
     )
     assert len(mySystem.reweight_priors) == 0
 
@@ -266,12 +279,12 @@ def test_OFTeI_RV():
     mySystem.sys_priors[mySystem.param_idx["per1"]] = priors.LogUniformPrior(
         period_prior_min_yr, period_prior_max_yr
     )
-    ind = data_table["quant_type"] == "seppa"
-    epochs = data_table["epoch"][ind]
-    sep = data_table["quant1"][ind]
-    pa = data_table["quant2"][ind]
-    sep_err = data_table["quant1_err"][ind]
-    pa_err = data_table["quant2_err"][ind]
+    where_seppa = data_table["quant_type"] == "seppa"
+    epochs = data_table["epoch"][where_seppa]
+    sep = data_table["quant1"][where_seppa]
+    pa = data_table["quant2"][where_seppa]
+    sep_err = data_table["quant1_err"][where_seppa]
+    pa_err = data_table["quant2_err"][where_seppa]
     covar = np.zeros(len(epochs))
     sma_prior = mySystem.sys_priors[mySystem.param_idx["sma1"]]
     mass_prior = priors.GaussianPrior(mtot, mass_err)
@@ -279,7 +292,7 @@ def test_OFTeI_RV():
     implicit_mass_prior = priors.OFTeIMassPrior(
         sma_prior.minval, sma_prior.maxval, per_prior.minval, per_prior.maxval
     )
-    marg = marginalizer.OFTeI_seppa(
+    marg1 = marginalizer.OFTeI_seppa(
         epochs,
         sep,
         pa,
@@ -291,32 +304,26 @@ def test_OFTeI_RV():
     reweight_prior = priors.OFTeIMassReweightPrior(
         implicit_mass_prior, mass_prior, mySystem.basis
     )
+    where_rv = data_table["quant_type"] == "rv"
+    rv = np.array(data_table["quant1"][where_rv])
+    rv_err = np.array(data_table["quant1_err"][where_rv])
+    inst = np.array(data_table["instrument"][where_rv])
+    epochs = np.array(data_table["epoch"][where_rv])
+    marg2 = marginalizer.gamma_rv(epochs, rv, rv_err, inst, mySystem.basis, tau_ref_epoch=tau_ref_epoch)
+    print(mySystem.basis.param_idx, marg1.REQ_PARAMS, marg2.REQ_PARAMS)
     mySystem.reweight_priors.append(reweight_prior)
     mySampler = sampler.MCMC(
         mySystem,
         num_temps=2,
         num_walkers=100,
         num_threads=mp.cpu_count(),
-        marginalizers=[marg],
+        marginalizers=[marg1, marg2],
     )
     mySampler.run_sampler(4000, 10, output_filename=output_file, periodic_save_freq=2)
-    myResults = mySampler.results
     assert len(mySystem.reweight_priors) == 1
-    assert mySampler.non_marg_quants == ["rv"]
+    assert len(mySampler.non_marg_quants) == 0
 
-    class TestSampler(sampler.Sampler):
-        def run_sampler(): ...
-
-    noMargSampler = TestSampler(mySystem, marginalizers=[])
-    true_l = []
-    for param in myResults.post:
-        l = noMargSampler._logl(param)[1]
-        true_l.append(l)
-    diff = np.abs(true_l - myResults.lnlike)
-    print((true_l - myResults.lnlike)[np.where(diff > 0.2)])
-    n_small_diff = np.sum(diff < 0.2)
-    n_tot = myResults.post.shape[0]
-    assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
+    verify_lnlike(mySampler)
 
 
 def test_OFTeI_RV_auto():
@@ -676,25 +683,120 @@ def test_OFTeI_gaia():
 
     assert post.shape[0] == num_walkers * total_steps / thin
 
-    class TestSampler(sampler.Sampler):
-        def run_sampler(): ...
+    verify_lnlike(mySampler)
 
-    noMargSampler = TestSampler(mySystem, marginalizers=[])
-    assert noMargSampler.system.gaia
-    assert noMargSampler.marginalizers == []
-    assert not noMargSampler.gaia_marg
-    true_l = []
-    for param in myResults.post:
-        l = noMargSampler._logl(param)[1]
-        true_l.append(l)
-    diff = np.abs(true_l - myResults.lnlike)
-    print(f"{true_l=}, {myResults.lnlike=}")
-    n_small_diff = np.sum(diff < 0.2)
-    n_tot = myResults.post.shape[0]
-    assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
+def test_OFTeI_gaia_RV():
+    source_id = 1457486023639239296
+    ref_epoch_mjd = 57936.375  # J2017.5, MJD(TCB)
 
+    stellar_mass = 0.644  # Msun
+    stellar_mass_err = 0.024  # Msun, symmetric approximation
+
+    rv_path = os.path.join(orbitize.DATADIR, "gaia4_rv_stefansson2025.csv")
+    rv_data = read_input.read_file(rv_path)
+
+    rng = np.random.default_rng(42)
+
+    xml_path = os.path.join(orbitize.DATADIR, "GAIA_DR4_PRERELEASE_EPOCH_ASTROMETRY_RAW.xml")
+    ccd_data = read_input.from_dl2(xml_path, source_id)
+    data = read_input.combine_transits(ccd_data, rng=rng)
+
+    dr4 = gaia.DR4LogProb(
+        source_id,
+        data,
+        ref_epoch_mjd=ref_epoch_mjd,
+        jitter_prior=priors.LogUniformPrior(1e-4, 10.0),
+    )
+
+    mySystem = system.System(
+        1,
+        rv_data,
+        stellar_mass,
+        13.6,
+        mass_err=stellar_mass_err,
+        plx_err=1.0,
+        fit_secondary_mass=True,
+        gaia=dr4,
+        tau_ref_epoch=ref_epoch_mjd,
+        fitting_basis="OFTeIGaiaBasis",
+    )
+    pan_prior = priors.UniformPrior(0.0, 2*np.pi)
+    sma_prior = priors.LogUniformPrior(0.001, 1e4)
+    mySystem.reweight_priors.append(
+        priors.OFTeIUVReweightPrior(sma_prior, pan_prior, mySystem.basis)
+    )
+    pi = mySystem.param_idx
+
+    mySystem.sys_priors[pi["per1"]] = priors.LogUniformPrior(0.1, 10.0)
+    mySystem.sys_priors[pi["ecc1"]] = priors.UniformPrior(0.0, 0.95)
+    for instrument in mySystem.rv_instruments:
+        mySystem.sys_priors[pi[f"gamma_{instrument}"]] = priors.UniformPrior(-2.0, 2.0)
+        mySystem.sys_priors[pi[f"sigma_{instrument}"]] = priors.LogUniformPrior(1e-4, 0.1)
+
+    where_rv = rv_data["quant_type"] == "rv" # all
+    rv = np.array(rv_data["quant1"][where_rv])
+    rv_err = np.array(rv_data["quant1_err"][where_rv])
+    inst = np.array(rv_data["instrument"][where_rv])
+    epochs = np.array(rv_data["epoch"][where_rv])
+    myRVMarg = marginalizer.gamma_rv(epochs, rv, rv_err, inst, mySystem.basis, tau_ref_epoch=ref_epoch_mjd)
+    myGaiaMarg = marginalizer.OFTeI_DR4_gaia(dr4, ref_epoch_mjd)
+
+    num_temps = 5
+    num_walkers = 32
+    num_threads = 10
+    burn_steps = 20
+    num_steps = 50
+    thin = 1
+
+    # print(pi, myRVMarg.REQ_PARAMS, myGaiaMarg.REQ_PARAMS)
+
+    mySampler = sampler.MCMC(mySystem, num_temps, num_walkers, num_threads, marginalizers=[myGaiaMarg, myRVMarg])
+    mySampler.run_sampler(num_steps * num_walkers, burn_steps, thin)
+
+    verify_lnlike(mySampler)
+
+def test_Standard_RV():
+    input_file = os.path.join(orbitize.DATADIR, "HD4747.csv")
+    data_table = read_input.read_file(input_file)
+
+    stellar_mass = 0.84  # [Msol]
+    plx = 53.18  # [mas]
+    mass_err = 0.04  # [Msol]
+    plx_err = 0.12  # [mas]
+    tau_ref_epoch = 0
+
+    mySystem = system.System(
+        1,
+        data_table,
+        stellar_mass,
+        plx,
+        mass_err,
+        plx_err,
+        tau_ref_epoch=tau_ref_epoch,
+        fitting_basis="Standard",
+        fit_secondary_mass=True,
+    )
+    where_rv = data_table["quant_type"] == "rv"
+    rv = np.array(data_table["quant1"][where_rv])
+    rv_err = np.array(data_table["quant1_err"][where_rv])
+    inst = np.array(data_table["instrument"][where_rv])
+    epochs = np.array(data_table["epoch"][where_rv])
+    myMarg = marginalizer.gamma_rv(epochs, rv, rv_err, inst, mySystem.basis, tau_ref_epoch=tau_ref_epoch)
+    mySampler = sampler.MCMC(
+        mySystem,
+        num_temps=20,
+        num_walkers=20,
+        num_threads=mp.cpu_count(),
+        marginalizers=[myMarg],
+    )
+    assert myMarg.REQ_PARAMS == ("sma1", "ecc1", "inc1", "aop1", "pan1", "tau1", "plx", "m0", "m1", "sigma_defrv")
+    assert myMarg.MARG_PARAMS == ("gamma_defrv",)
+    mySampler.run_sampler(5000, 20)
+
+    verify_lnlike(mySampler)
 
 if __name__ == "__main__":
     # test_MargConstNoInput()
     # test_OFTeI()
-    test_OFTeI_gaia()
+    # test_OFTeI_gaia()
+    test_OFTeI_gaia_RV()
