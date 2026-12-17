@@ -693,6 +693,59 @@ def test_OFTeI_gaia():
     n_tot = myResults.post.shape[0]
     assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
 
+def test_Standard_RV():
+    input_file = os.path.join(orbitize.DATADIR, "HD4747.csv")
+    data_table = read_input.read_file(input_file)
+
+    stellar_mass = 0.84  # [Msol]
+    plx = 53.18  # [mas]
+    mass_err = 0.04  # [Msol]
+    plx_err = 0.12  # [mas]
+    tau_ref_epoch = 0
+
+    mySystem = system.System(
+        1,
+        data_table,
+        stellar_mass,
+        plx,
+        mass_err,
+        plx_err,
+        tau_ref_epoch=tau_ref_epoch,
+        fitting_basis="Standard",
+        fit_secondary_mass=True,
+    )
+    where_rv = data_table["quant_type"] == "rv"
+    rv = np.array(data_table["quant1"][where_rv])
+    rv_err = np.array(data_table["quant1_err"][where_rv])
+    inst = np.array(data_table["instrument"][where_rv])
+    epochs = np.array(data_table["epoch"][where_rv])
+    myMarg = marginalizer.gamma_rv(epochs, rv, rv_err, inst, mySystem.basis, tau_ref_epoch=tau_ref_epoch)
+    mySampler = sampler.MCMC(
+        mySystem,
+        num_temps=20,
+        num_walkers=20,
+        num_threads=mp.cpu_count(),
+        marginalizers=[myMarg],
+    )
+    assert myMarg.REQ_PARAMS == ("sma1", "ecc1", "inc1", "aop1", "pan1", "tau1", "plx", "m0", "m1", "sigma_defrv")
+    assert myMarg.MARG_PARAMS == ("gamma_defrv",)
+    mySampler.run_sampler(5000, 20)
+    myResults = mySampler.results
+
+    class TestSampler(sampler.Sampler):
+        def run_sampler(): ...
+
+    noMargSampler = TestSampler(mySystem, marginalizers=[])
+    true_l = []
+    for param in myResults.post:
+        l = noMargSampler._logl(param)[1]
+        true_l.append(l)
+    diff = np.abs(true_l - myResults.lnlike)
+    print((true_l - myResults.lnlike)[np.where(diff > 0.2)])
+    n_small_diff = np.sum(diff < 0.2)
+    n_tot = myResults.post.shape[0]
+    assert n_small_diff / n_tot > 0.99, np.where(diff < 0.2)
+
 
 if __name__ == "__main__":
     # test_MargConstNoInput()
